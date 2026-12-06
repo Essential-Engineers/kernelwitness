@@ -17,3 +17,5 @@ __pycache__/
 # editor files
 .vscode/
 .idea/
+# exported ops (generated)
+kw_ops/

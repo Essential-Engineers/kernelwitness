@@ -42,10 +42,11 @@ def summarize(audit):
             "audit_s": audit.get("seconds")}
 
 
-def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True):
+def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True,
+           hint=""):
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
-    msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first)
+    msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first, hint=hint)
     attempts = []
     for k in range(repairs + 1):
         adir = tdir / f"a{k}"
@@ -58,7 +59,7 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
         else:
             (adir / "prompt.json").write_text(json.dumps(msgs, indent=1))
             try:
-                r = client.chat(msgs, tag=f"{spec.name}/t{trial}/a{k}")
+                r = client.chat(msgs, tag=f"{spec.name}/t{trial}/a{k}", thinking=getattr(client, "thinking", False))
             except A.AgnesUnavailable as e:
                 log(f"  {spec.name} t{trial} a{k}: AGNES UNAVAILABLE ({e}); run paused, resume later")
                 return {"trial": trial, "status": "agnes_unavailable", "attempts": attempts}
@@ -100,6 +101,8 @@ def main():
     ap.add_argument("--plan-first", action="store_true")
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--no-docker", action="store_true", help="dev only: run candidates unsandboxed")
+    ap.add_argument("--hint", default="", help="reviewer hint added to the first prompt (revise)")
+    ap.add_argument("--first-trial", type=int, default=0, help="trial index to start at (revise adds a new trial)")
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
@@ -113,18 +116,24 @@ def main():
     rundir.mkdir(parents=True, exist_ok=True)
     rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "agnes"
     client = A.Agnes(mode=a.mode, record_dir=rec)
+    client.thinking = a.thinking
     python = sys.executable
     tv = versions(python)
+    old = json.loads((rundir / "run.json").read_text()) if (rundir / "run.json").exists() else {}
     run = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "model": client.model, "mode": a.mode, "rpm": client.rpm,
            "torch": tv[0], "triton": tv[1], "repairs": a.repairs, "trials": a.trials, "thinking": a.thinking,
-           "plan_first": a.plan_first, "sandbox": "docker" if docker else "unsandboxed", "ops": {}}
+           "plan_first": a.plan_first, "sandbox": "docker" if docker else "unsandboxed", "ops": old.get("ops", {}),
+           "hints": old.get("hints", []) + ([a.hint] if a.hint else [])}
+    client.ledger.extend(old.get("ledger", []))
     t0 = time.time()
     for ref in a.spec:
         spec = S.load_spec(ref)
-        run["ops"][spec.name] = []
-        for t in range(a.trials):
+        S.validate_spec(spec)
+        run["ops"].setdefault(spec.name, [])
+        for t in range(a.first_trial, a.first_trial + a.trials):
             print(f"[{spec.name}] trial {t}")
-            res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker)
+            res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker,
+                         hint=a.hint)
             run["ops"][spec.name].append(res)
             run["ledger"] = client.ledger
             run["first_429"] = client.first_429

@@ -48,8 +48,10 @@ def arg_list(spec):
     return ", ".join(a.name for a in spec.args)
 
 
-def initial_prompt(spec, torch_ver, triton_ver, plan_first=False):
+def initial_prompt(spec, torch_ver, triton_ver, plan_first=False, hint=""):
     text = CONTRACT.format(task=spec.task, args=arg_list(spec), torch_ver=torch_ver, triton_ver=triton_ver)
+    if hint.strip():
+        text += "\n\nUser hint (from the engineer reviewing your earlier attempt):\n" + hint.strip()
     if plan_first:
         text += ("\n\nBefore the code block, write at most 6 short lines planning the tiling (what one program "
                  "handles, block sizes, how rows longer than one block are handled, where you accumulate in float32).")
