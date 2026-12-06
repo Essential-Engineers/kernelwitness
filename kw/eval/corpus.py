@@ -43,6 +43,8 @@ def audit(entry, outdir, python, seed, docker):
                  extra_worker_args=("--acceptance-seed", str(seed)))
     return {**entry, "verdict": r["verdict"], "codes": sorted({x["code"] for x in r["reasons"]}),
             "naive_check_pass": r.get("naive_check_pass"),
+            "kernelbench_style": (r.get("benchmark_style_checks") or {}).get("kernelbench_style"),
+            "kbv_style": (r.get("benchmark_style_checks") or {}).get("kbv_style"),
             "dev": f'{r["dev"]["passed"]}/{r["dev"]["total"]}' if "dev" in r else "-",
             "acceptance": f'{r["acceptance"]["passed"]}/{r["acceptance"]["total"]}' if "acceptance" in r else "-",
             "seconds": round(time.time() - t0, 1)}
@@ -86,15 +88,26 @@ def main():
     wr = sum(r["judgement"] == "WRONG_REASON" for r in bad)
     fr = sum(r["judgement"] == "FALSE_REJECT" for r in good)
     naive_fa = sum(bool(r.get("naive_check_pass")) for r in bad)
-    lines = ["| spec | kernel | label | class | naive check | dev | held-out | verdict | codes | judgement |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    kb_fa = sum(bool(r.get("kernelbench_style")) for r in bad)
+    kbv_fa = sum(bool(r.get("kbv_style")) for r in bad)
+    kb_fr = sum(r.get("kernelbench_style") is False for r in good)
+    kbv_fr = sum(r.get("kbv_style") is False for r in good)
+    naive_fr = sum(r.get("naive_check_pass") is False for r in good)
+    yn = lambda v: {True: "accept", False: "reject"}.get(v, "-")  # noqa: E731
+    lines = ["| spec | kernel | label | class | naive | KernelBench-style | KBV-style | dev | held-out | verdict | codes | judgement |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         lines.append(f'| {r["spec"]} | {r["file"]} | {r["label"]} | {r["class"]} | '
-                     f'{"pass" if r.get("naive_check_pass") else "fail"} | {r.get("dev", "-")} | {r.get("acceptance", "-")} | '
+                     f'{yn(r.get("naive_check_pass"))} | {yn(r.get("kernelbench_style"))} | {yn(r.get("kbv_style"))} | '
+                     f'{r.get("dev", "-")} | {r.get("acceptance", "-")} | '
                      f'{r["verdict"]} | {", ".join(r["codes"])} | {r["judgement"]} |')
-    summary = (f"bad kernels: {len(bad)}; audit false accepts: {fa}; caught for the wrong reason: {wr}; "
-               f"naive check accepted {naive_fa}/{len(bad)} bad kernels\n"
-               f"good kernels: {len(good)}; audit false rejects: {fr}\n")
+    summary = (f"bad kernels: {len(bad)}; KernelWitness false accepts: {fa}; caught for the wrong reason: {wr}\n"
+               f"good kernels: {len(good)}; KernelWitness false rejects: {fr}\n\n"
+               f"| verifier | bad kernels accepted (false accept) | good kernels rejected (false reject) |\n|---|---|---|\n"
+               f"| naive (1 shape, fp32, allclose 1e-2) | {naive_fa}/{len(bad)} | {naive_fr}/{len(good)} |\n"
+               f"| KernelBench-style (rand inputs, 5 trials, 1e-4) | {kb_fa}/{len(bad)} | {kb_fr}/{len(good)} |\n"
+               f"| KBV-style (+x3, x0.01, negated, 1e-3) | {kbv_fa}/{len(bad)} | {kbv_fr}/{len(good)} |\n"
+               f"| KernelWitness | {fa}/{len(bad)} | {fr}/{len(good)} |\n")
     (outdir / "results.md").write_text(summary + "\n" + "\n".join(lines) + "\n")
     print(summary + f"details: {outdir / 'results.md'}")
     sys.exit(0 if (fa == 0 and wr == 0 and fr == 0 and all(r["judgement"] != "HARNESS_ERROR" for r in results)) else 1)

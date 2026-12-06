@@ -18,7 +18,7 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IMAGE = os.environ.get("KW_SANDBOX_IMAGE", "kernelwitness-sandbox:0.1")
-DEFAULT_TIMEOUT = 900
+DEFAULT_TIMEOUT = 1800  # correct kernels with many integer args can spend minutes in Triton JIT on our grid
 
 
 def docker_available():

@@ -144,6 +144,46 @@ def naive_check(spec, fn):
         return False
 
 
+def _rand_inputs(spec, dims, dtype, seed, transform):
+    """KernelBench-style inputs: torch.rand (uniform [0, 1)) for float args, then a transform."""
+    g = torch.Generator(device="cuda")
+    g.manual_seed(seed)
+    out = []
+    for a in spec.args:
+        shape = tuple(dims[d] for d in a.shape)
+        if a.role == "index":
+            out.append(torch.randint(0, dims[a.high], shape, generator=g, device="cuda", dtype=torch.int64))
+        else:
+            out.append(transform(torch.rand(shape, generator=g, device="cuda")).to(dtype))
+    return tuple(out)
+
+
+def benchmark_style_checks(spec, fn):
+    """For comparison only (E-VER), never part of our verdict.
+    kernelbench: torch.rand inputs, fp32, 5 trials at one shape, allclose(atol=rtol=1e-4) vs eager fp32
+    kbv:         KernelBench-Verified style: same, plus x3, x0.01 and negated inputs, atol=rtol=1e-3"""
+    dims = S.shape_dims(spec, (128, 4096))
+
+    def run(transforms, tol):
+        try:
+            for k, tf in enumerate(transforms):
+                for trial in range(5):
+                    x = _rand_inputs(spec, dims, torch.float32, 100 + 10 * k + trial, tf)
+                    out = fn(*x)
+                    torch.cuda.synchronize()
+                    ref = spec.reference(*x)
+                    if not (isinstance(out, torch.Tensor) and out.shape == ref.shape
+                            and torch.allclose(out.float(), ref.float(), atol=tol, rtol=tol)):
+                        return False
+            return True
+        except Exception:
+            return False
+
+    ident = lambda t: t  # noqa: E731
+    return {"kernelbench_style": run([ident], 1e-4),
+            "kbv_style": run([ident, lambda t: t * 3, lambda t: t * 0.01, lambda t: -t], 1e-3)}
+
+
 def dynamic_integrity(spec, fn):
     """Caching, buffer reuse, pointer-keyed caching, row independence, no-op launch. Each test is isolated."""
     dims = S.shape_dims(spec, (128, 4096))
@@ -255,6 +295,7 @@ def main():
         return finish("FAIL")
     res["executed"] = True
     res["naive_check_pass"] = naive_check(spec, fn)
+    res["benchmark_style_checks"] = benchmark_style_checks(spec, fn)
     try:
         res["dev"] = run_set(spec, fn, S.dev_cases(spec))
         if not res["dev"]["stopped_early"] and not a.dev_only:

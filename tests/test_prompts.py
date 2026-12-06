@@ -43,3 +43,16 @@ def test_acceptance_only_failure_reveals_category_not_values():
     assert "hidden acceptance" in fb and "input shapes" in fb
     for leak in ("97", "1531", "8191", "42424242", "huge", "sliced", "secret"):
         assert leak not in fb
+
+
+def test_api_hints_for_missing_triton_names():
+    h = P.api_hints("AttributeError: module 'triton.language' has no attribute 'libdevice'")
+    assert h and "triton.language.extra.cuda" in h[0]
+    h = P.api_hints("AttributeError: module 'triton.language' has no attribute 'tanh'")
+    assert h and "libdevice.tanh" in h[0]
+    assert P.api_hints("some unrelated error") == []
+    fb = P.feedback({"reasons": [{"code": "correctness:dev", "msg": "x"}],
+                     "dev": {"passed": 0, "total": 1, "pattern": {}, "examples": [
+                         {"dims": {"M": 1, "N": 1}, "dtype": "float32", "dist": "normal", "layout": "contiguous",
+                          "seed": 1, "why": "AttributeError: module 'triton.language' has no attribute 'libdevice'"}]}})
+    assert "extra.cuda" in fb

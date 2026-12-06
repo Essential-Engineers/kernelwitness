@@ -20,6 +20,8 @@ Hard requirements:
 3. Handle every shape in the stated ranges, dtypes float32/float16/bfloat16 (accumulate in float32), and arbitrary input strides including views with a storage offset (always use the strides; never assume contiguity). Use 64-bit offsets where row * stride can be large.
 4. No CUDA streams, CUDA graphs, caching of inputs or outputs between calls, global state, file/network access, or subprocesses. Imports allowed: torch, triton, triton.language, math, functools, typing.
 5. Environment: NVIDIA RTX 6000 Ada (sm_89), Triton {triton_ver}, PyTorch {torch_ver}. Use only APIs available in this Triton version.
+   In this version: tl.exp, tl.log, tl.sqrt, tl.rsqrt, tl.erf, tl.sigmoid, tl.maximum/minimum, tl.where, tl.sum, tl.max exist.
+   There is no tl.libdevice and no tl.tanh; extra math is in `from triton.language.extra.cuda import libdevice` (e.g. libdevice.tanh, libdevice.erf).
 6. Output one ```python code block containing the imports, the kernel(s) and kernel_fn. No explanations."""
 
 LAYOUT_NOTE = ("Layouts: 'contiguous' is row-major; 'transposed' means a 2-D input has strides (1, M), i.e. it is "
@@ -87,9 +89,46 @@ def _failing_axes(pattern):
     return axes
 
 
+_API_ERR = re.compile(r"module '([\w.]+)' has no attribute '(\w+)'|'([\w.]+)' object has no attribute '(\w+)'")
+
+
+def api_hints(text):
+    """For "module 'triton.language' has no attribute 'X'" errors: the closest names that do exist."""
+    import difflib
+    out = []
+    for m in _API_ERR.finditer(text or ""):
+        missing = m.group(2) or m.group(4)
+        if not missing or missing in {h[0] for h in out}:
+            continue
+        if missing == "libdevice":
+            out.append((missing, ["libdevice.<fn> via `from triton.language.extra.cuda import libdevice`", "tl.erf",
+                                  "tl.exp", "tl.sigmoid"]))
+            continue
+        try:
+            import triton.language as tl
+            from triton.language.extra.cuda import libdevice
+            catalog = ([f"tl.{n}" for n in dir(tl) if not n.startswith("_")] +
+                       [f"tl.math.{n}" for n in dir(tl.math) if not n.startswith("_")] +
+                       [f"libdevice.{n}" for n in dir(libdevice) if not n.startswith("_")])
+        except Exception:
+            return []
+        short = {c: c.split(".")[-1] for c in catalog}
+        exact = [c for c, sname in short.items() if sname == missing]
+        near = difflib.get_close_matches(missing, list(set(short.values())), n=4, cutoff=0.6)
+        names = exact or [c for c, sname in short.items() if sname in near][:6]
+        if names:
+            out.append((missing, names))
+    return [f"- `{miss}` does not exist where you used it. Available in this Triton: {', '.join(sorted(set(n))[:6])}"
+            + (" (libdevice = `from triton.language.extra.cuda import libdevice`)" if any(x.startswith("libdevice") for x in n) else "")
+            for miss, n in out]
+
+
 def feedback(audit):
     """Repair prompt from an audit result. Uses development evidence only."""
     lines = ["Your kernel failed the audit. Fix it and return the complete corrected code block."]
+    blob = " ".join([audit.get("traceback") or ""] + [r.get("msg", "") for r in audit.get("reasons", [])] +
+                    [e.get("why", "") for e in ((audit.get("dev") or {}).get("examples") or [])])
+    lines += api_hints(blob)
     codes = {r["code"] for r in audit.get("reasons", [])}
     for r in audit.get("reasons", []):
         c = r["code"]
