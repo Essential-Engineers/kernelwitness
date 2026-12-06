@@ -133,12 +133,31 @@ First attempts from E-GEN run 1: 27 judged, 3 actually correct.
 
 ### Generation with the audit-and-repair loop
 
-E-GEN run 1: 10 ops x 3 trials, up to 4 repairs.
-- Verified: **18/30 trials**. 9/10 ops were verified at least once; 3/30 verified on the first try.
-- Median about 2 minutes per verified kernel (Agnes calls + audit).
-- Tokens: 426k in total for the run, about 24k per verified kernel, all trials included. $0 on the free tier; about $0.002 per verified kernel at list price.
-- The naive check would have accepted 42 of the wrong kernels Agnes wrote along the way.
-- Run 2 (prompt and loop fixes) and timing vs eager / `torch.compile` / Liger: TODO.
+10 ops x 3 trials, up to 4 repairs per trial.
+
+| | Run 1 (`egen-1`) | Run 2 (`egen-2`) |
+|---|---|---|
+| Trials verified | 18/30 (19/30 under today's verifier, see below) | **30/30** |
+| Verified on the first try | 3/30 | 17/30 |
+| Ops verified at least once | 9/10 | 10/10 |
+| Median minutes per verified kernel (Agnes + audit) | 1.9 | 1.3 |
+| Tokens per verified kernel (all trials' tokens / verified) | 23.7k | 4.0k |
+| Wall time for the whole run | 2.8 h | 51 min |
+| Wrong kernels the naive check would have accepted | 42 | 9 |
+
+What changed between the runs:
+1. **Prompt:** it lists the Triton 3.2 math functions that exist, plus a short sheet of correct API idioms (API usage only, no solutions).
+2. **Feedback:** when Agnes calls a function that doesn't exist, the feedback names the closest real ones.
+3. **Loop:** repeated code is not re-audited, and a stuck loop restarts with a fresh conversation.
+4. **Verifier:** the rounding allowance now grows with row length.
+
+To separate (4) from the rest, we re-audited all 55 attempts of run 1's 11 failed trials with today's verifier (`egen-1-reaudit`):
+- **1 trial** (LayerNorm, fp32 constant rows at N=8192) was a verifier false reject.
+- **The other 10 still fail.** Their kernels were really wrong.
+
+So the gain from 19/30 to 30/30 comes from the prompt and loop changes, not from loosening the check. The verifier change was checked against the corpus before run 2: still 0/32 bad accepted and 0/24 good rejected.
+
+Cost: $0 on the free tier. At list price ($0.05 / $0.15 per million tokens) run 2 cost about $0.01 in total, or $0.0004 per verified kernel.
 
 ## Limitations and known failures
 
@@ -152,7 +171,7 @@ E-GEN run 1: 10 ops x 3 trials, up to 4 repairs.
 - One GPU model so far. Timing is valid only when the GPU is idle; contended numbers are labelled.
 - Candidates run in a Docker container: no network, read-only root, an unprivileged user, no capabilities, resource limits and a timeout. This is container isolation, not a VM, and the GPU driver is shared with the host.
 - Triton compiles a separate variant for every shape/stride pattern in the test grid, so auditing one kernel takes 0.5-14 minutes. The audit timeout is 30 minutes.
-- E-GEN run 1 verified 18/30 trials, below our pre-registered target of 70%. Bias+GELU and GELU-tanh mostly failed on Triton API misuse (`tl.libdevice`, `.to()` on compile-time constants). Run 2 adds API hints, an idiom sheet and stuck-loop restarts.
+- Run 1 verified 18/30 trials, below our pre-registered target of 70%. Most failures were Triton API misuse (`tl.libdevice`, `.to()` on compile-time constants) and repair loops that got stuck. Run 2's fixes reached 30/30, but those fixes were designed after looking at run 1's failures on the same 10 ops, so run 2 is not a held-out test. A fresh set of ops is the honest next test.
 
 ## Data and licences
 
