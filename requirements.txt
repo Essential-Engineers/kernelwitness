@@ -1,0 +1,9 @@
+# Pinned stack (sm_89, CUDA 12.4 wheels). Install: make setup
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+triton==3.2.0
+numpy>=1.26,<3
+pyyaml>=6
+pytest>=8
+streamlit==1.60.0
+liger-kernel==0.8.6

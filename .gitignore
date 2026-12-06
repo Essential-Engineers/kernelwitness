@@ -1,0 +1,19 @@
+# secrets
+.env
+*.env
+!.env.example
+# run artifacts and logs (may contain prompts and model output)
+runs/
+**/runs/
+*.log
+# environments and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.cache/
+*.egg-info/
+# editor files
+.vscode/
+.idea/

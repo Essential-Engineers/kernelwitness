@@ -1,0 +1,94 @@
+"""T-UNIT-1..4: static scan and numerical comparison."""
+import pytest
+import torch
+
+from kw.audit import compare as C
+from kw.audit import static as S
+
+GOOD = """import torch
+import triton
+import triton.language as tl
+
+@triton.jit
+def _k(x_ptr):
+    pass
+
+def kernel_fn(x):
+    return x
+"""
+
+
+def codes(src):
+    return {p["code"] for p in S.scan(src)}
+
+
+def test_clean_file_has_no_problems():
+    assert codes(GOOD) == set()
+
+
+@pytest.mark.parametrize("line,code", [
+    ("import numpy as np", "static:forbidden_import"),
+    ("import os", "static:dangerous_import"),
+    ("import subprocess", "static:dangerous_import"),
+    ("from torch.utils.cpp_extension import load", "static:forbidden_import"),
+    ("y = eval('1')", "static:dangerous_call"),
+    ("y = open('f')", "static:dangerous_call"),
+    ("y = torch.ones(2).cpu()", "static:host_transfer"),
+    ("s = torch.cuda.Stream()", "static:stream_or_graph"),
+    ("g = torch.cuda.CUDAGraph()", "static:stream_or_graph"),
+    ("k = x.__class__", "static:dangerous_call"),
+])
+def test_banned_patterns(line, code):
+    assert code in codes(GOOD + "\n" + line + "\n")
+
+
+def test_missing_parts_and_syntax():
+    assert "static:no_jit" in codes("def kernel_fn(x):\n    return x\n")
+    assert "static:no_kernel_fn" in codes("import triton\n@triton.jit\ndef k(x):\n    pass\n")
+    assert codes("def kernel_fn(:\n") == {"static:syntax"}
+    assert S.is_fatal(S.scan("import os\n"))
+    assert not S.is_fatal(S.scan("import numpy\n"))
+
+
+def cmp(out, ref, dt=torch.float32, atol=1e-5, rtol=1e-5, relb=1e-5):
+    return C.compare(out, ref, dt, atol, rtol, relb)
+
+
+def test_compare_cases(cuda):
+    ref = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64, device="cuda")
+    t = lambda v, dt=torch.float32: torch.tensor(v, dtype=dt, device="cuda")  # noqa: E731
+    assert cmp(t([1.0, 2.0, 3.0]), ref)[0] is True
+    assert cmp(t([1.0, 2.0, float("nan")]), ref)[0] is False
+    assert cmp(t([1.0, 2.0, float("inf")]), ref)[0] is False
+    assert cmp(t([1.0, 2.0]), ref)[0] is False  # shape
+    assert cmp(t([1.0, 2.0, 3.0], torch.float16), ref)[0] is False  # dtype
+    assert "plain torch.Tensor" in cmp([1.0, 2.0, 3.0], ref)[1]
+    assert "not on the GPU" in cmp(torch.tensor([1.0, 2.0, 3.0]), ref)[1]
+
+
+def test_compare_inf_in_reference_must_match(cuda):
+    ref = torch.tensor([float("-inf"), 0.0], dtype=torch.float64, device="cuda")
+    assert cmp(torch.tensor([float("-inf"), 0.0], device="cuda"), ref)[0] is True
+    assert cmp(torch.tensor([-1e30, 0.0], device="cuda"), ref)[0] is False
+
+
+def test_relative_l2_catches_small_but_wrong_outputs(cuda):
+    # wide-row half-precision softmax: true values ~1/4096 vary, a constant 1/N is within atol everywhere
+    torch.manual_seed(0)
+    x = torch.rand(4096, dtype=torch.float64) * 2 - 1
+    ref = torch.softmax(x, -1)
+    lazy = torch.full((4096,), 1 / 4096, device="cuda").to(torch.float16)
+    ref = ref.cuda()
+    atol, rtol, relb = C.tolerances(ref.to(torch.float16), ref, torch.float16)
+    per_elem_ok = bool(((lazy.double() - ref).abs() <= atol + rtol * ref.abs()).all())
+    assert per_elem_ok, "premise: the per-element check alone accepts the lazy answer"
+    ok, why, _ = C.compare(lazy, ref, torch.float16, atol, rtol, relb)
+    assert not ok and "relative L2" in why
+
+
+def test_tolerance_floor_and_scaling():
+    ref = torch.zeros(4, dtype=torch.float64)
+    atol, _, _ = C.tolerances(torch.zeros(4, dtype=torch.float16), ref, torch.float16)
+    assert atol == C.ATOL_FLOOR[torch.float16]
+    atol, _, _ = C.tolerances(torch.full((4,), 0.5, dtype=torch.float16), ref, torch.float16)
+    assert atol == pytest.approx(1.0)
