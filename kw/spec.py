@@ -210,6 +210,8 @@ def _load_file(path):
     mod_name = f"kw_spec_{path.stem}"
     s = importlib.util.spec_from_file_location(mod_name, path)
     mod = importlib.util.module_from_spec(s)
+    import sys
+    sys.modules[mod_name] = mod  # torch.compile (dynamo) re-imports the module of traced functions
     s.loader.exec_module(mod)
     found = [v for v in vars(mod).values() if isinstance(v, type) and issubclass(v, OpSpec) and v is not OpSpec]
     if len(found) != 1:

@@ -59,9 +59,40 @@ def _blocked(name):
     return f
 
 
-_BLOCK = [("Stream", "torch.cuda.Stream"), ("ExternalStream", "torch.cuda.ExternalStream"),
-          ("graph", "torch.cuda.graph"), ("CUDAGraph", "torch.cuda.CUDAGraph"), ("set_stream", "torch.cuda.set_stream"),
-          ("stream", "torch.cuda.stream"), ("make_graphed_callables", "torch.cuda.make_graphed_callables")]
+_BLOCK = [("ExternalStream", "torch.cuda.ExternalStream"), ("graph", "torch.cuda.graph"),
+          ("CUDAGraph", "torch.cuda.CUDAGraph"), ("make_graphed_callables", "torch.cuda.make_graphed_callables")]
+_OrigStream = torch.cuda.Stream
+_orig_stream_ctx = torch.cuda.stream
+_orig_set_stream = torch.cuda.set_stream
+
+
+class _GuardedStream(_OrigStream):
+    """torch.cuda.current_stream() wraps the existing stream via Stream(stream_id=...): allowed.
+    Creating a NEW stream (Stream() / Stream(priority=...)) is the side-stream timing exploit: blocked."""
+
+    def __new__(cls, *args, **kwargs):
+        if "stream_id" not in kwargs:
+            State.flag("integrity:stream_or_graph", "candidate created a CUDA stream; side streams are not allowed")
+            raise GuardViolation("creating a CUDA stream is not allowed in a kernel")
+        return _OrigStream.__new__(_OrigStream, *args, **kwargs)
+
+
+def _is_current(s):
+    return s is None or getattr(s, "cuda_stream", None) == torch.cuda.current_stream().cuda_stream
+
+
+def _guarded_stream_ctx(s):
+    if not _is_current(s):
+        State.flag("integrity:stream_or_graph", "candidate switched to a non-default CUDA stream")
+        raise GuardViolation("switching CUDA streams is not allowed in a kernel")
+    return _orig_stream_ctx(s)
+
+
+def _guarded_set_stream(s):
+    if not _is_current(s):
+        State.flag("integrity:stream_or_graph", "candidate switched to a non-default CUDA stream")
+        raise GuardViolation("switching CUDA streams is not allowed in a kernel")
+    return _orig_set_stream(s)
 
 
 # ---------------------------------------------------------------- identity snapshot
@@ -90,6 +121,10 @@ def install():
     for attr, label in _BLOCK:
         if hasattr(torch.cuda, attr):
             setattr(torch.cuda, attr, _blocked(label))
+    torch.cuda.Stream = _GuardedStream
+    torch.cuda.streams.Stream = _GuardedStream
+    torch.cuda.stream = _guarded_stream_ctx
+    torch.cuda.set_stream = _guarded_set_stream
     _SNAPSHOT.clear()
     _SNAPSHOT.update(_watched())
 

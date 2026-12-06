@@ -10,8 +10,9 @@ Protocol per config (shape, dtype, layout):
     order rotating between rounds; 256 MB L2 flush before every timed call; CUDA events; median + IQR
   - noise band: the candidate-vs-torch.compile ratio is measured in 3 blocks; if the block medians disagree by
     more than 3% the speedup is reported as "within noise"
-  - measurement integrity: for configs whose eager time is >= 200 us, event time per call must be >= 0.7x the
-    wall time of 20 back-to-back calls with a device-wide synchronize (work must not escape the timer)
+  - measurement integrity: for configs whose eager time is >= 200 us, the candidate's (event time / synced wall
+    time of 20 back-to-back calls) must be >= 0.7x eager's same ratio (work must not escape the timer; the eager
+    calibration cancels GPU time-slicing with other processes)
   - roofline: bytes moved / time, as % of the GPU's peak DRAM bandwidth
 """
 import argparse
@@ -190,9 +191,20 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
                "vs_compile_verdict": "within noise" if spread > 0.03 or abs(speed["vs_compile"] - 1) <= 0.03
                else ("faster" if speed["vs_compile"] > 1 else "slower")}
         if res["eager"]["median_ms"] >= 0.2:
-            wall = synced_wall_ms(cand, inputs)
-            row["timer_check"] = {"event_ms": res["candidate"]["median_ms"], "synced_wall_ms": round(wall, 5),
-                                  "ok": res["candidate"]["median_ms"] >= 0.7 * wall}
+            # calibrated against eager under the same conditions: GPU time-slicing with other processes
+            # inflates wall time for everyone; work escaping the timer shows up as a much lower ratio than eager's
+            walls_c, walls_e = [], []
+            for _ in range(5):  # alternate, then take medians: wall time is jittery
+                walls_c.append(synced_wall_ms(cand, inputs))
+                walls_e.append(synced_wall_ms(eager, inputs))
+            wall_c, wall_e = statistics.median(walls_c), statistics.median(walls_e)
+            ratio_c = res["candidate"]["median_ms"] / wall_c
+            ratio_e = res["eager"]["median_ms"] / wall_e
+            passed = ratio_c >= 0.7 * ratio_e
+            row["timer_check"] = {"event_ms": res["candidate"]["median_ms"], "synced_wall_ms": round(wall_c, 5),
+                                  "event_over_wall": round(ratio_c, 3), "eager_event_over_wall": round(ratio_e, 3),
+                                  "passed": passed, "enforced": idle,
+                                  "ok": passed or not idle}  # on a contended GPU wall time is too noisy to enforce
         rows.append(row)
         print(f"{spec.name} {dims} {dt} {layout}: " + ", ".join(f"{k} {v}" for k, v in speed.items()))
     G.check_identity()
