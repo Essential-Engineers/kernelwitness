@@ -26,7 +26,7 @@ def test_spec_valid_and_grid_generates(cuda, name):
         ref = spec.ground_truth(x)
         if c["dist"] in ("normal", "uniform", "scaled3", "tiny"):
             assert bool(torch.isfinite(ref).all()), (name, c)
-        if c["layout"] != "contiguous":
+        if c["layout"] != "contiguous" and min(c["dims"]["M"], c["dims"]["N"]) > 1:
             assert any(t.dim() == 2 and not t.is_contiguous() for t in x if t.is_floating_point())
 
 

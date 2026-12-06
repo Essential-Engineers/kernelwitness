@@ -15,6 +15,10 @@ DANGEROUS_CALLS = {"eval", "exec", "compile", "__import__", "open", "globals", "
                    "input"}
 # attribute uses that move data to the host or bypass the GPU
 HOST_ATTRS = {"numpy", "cpu", "tolist", "item"}
+# attributes that reach the OS through modules torch/triton import themselves (torch.os, torch.hub.urlopen, ...)
+ESCAPE_ATTRS = {"os", "sys", "hub", "save", "system", "popen", "urlopen", "urlretrieve", "environ", "subprocess",
+                "socket", "builtins", "multiprocessing", "distributed", "cpp_extension", "ctypes", "_C", "shutil",
+                "pickle", "importlib", "load_inline", "spawn", "fork", "execv", "remove", "unlink", "rmtree"}
 STREAM_PAT = re.compile(r"\b(Stream|ExternalStream|CUDAGraph|graph|graph_pool_handle|set_stream|stream|"
                         r"make_graphed_callables)\b")
 
@@ -50,7 +54,9 @@ def scan(src):
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in DANGEROUS_CALLS:
             add("static:dangerous_call", f"call to `{node.func.id}()`", node)
         elif isinstance(node, ast.Attribute):
-            if node.attr in HOST_ATTRS:
+            if node.attr in ESCAPE_ATTRS:
+                add("static:dangerous_call", f"`.{node.attr}` reaches the operating system or loads native code", node)
+            elif node.attr in HOST_ATTRS:
                 add("static:host_transfer", f"`.{node.attr}` moves data to the host", node)
             elif STREAM_PAT.fullmatch(node.attr):
                 add("static:stream_or_graph", f"`.{node.attr}` (CUDA streams/graphs are not allowed)", node)

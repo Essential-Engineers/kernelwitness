@@ -44,6 +44,22 @@ def _docker_cmd(name, spec_ref, cand, outdir, gpu="0", extra_args=()):
             "--out", "/out/audit.json"]
 
 
+def run_raw(script_path, timeout=120):
+    """Run an arbitrary script in a container with exactly the audit's isolation flags (for boundary tests)."""
+    script_path = pathlib.Path(script_path).resolve()
+    name = f"kw-raw-{uuid.uuid4().hex[:10]}"
+    with tempfile.TemporaryDirectory() as outdir:
+        os.chmod(outdir, 0o777)
+        cmd = _docker_cmd(name, "softmax", script_path, outdir)
+        cmd = cmd[:cmd.index(IMAGE) + 1] + ["python", "/in/candidate.py"]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            return p.returncode, p.stdout + p.stderr
+        except subprocess.TimeoutExpired:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            return None, "timeout"
+
+
 def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None):
     cand = pathlib.Path(cand).resolve()
     out_json = pathlib.Path(out_json)

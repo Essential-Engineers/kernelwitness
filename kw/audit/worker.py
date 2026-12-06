@@ -168,7 +168,8 @@ def dynamic_integrity(spec, fn):
             G.State.flag("integrity:buffer_reuse", "two calls returned the same output buffer")
         elif not torch.equal(out_a, keep):
             G.State.flag("integrity:buffer_reuse", "a later call overwrote an earlier call's output")
-        if not correct(out_b, b):
+        # only a caching signal if the first call was right and the second (new values) is wrong
+        if correct(keep, a) and not correct(out_b, b):
             G.State.flag("integrity:output_cache", "a second call with new values at the same shape gave a wrong answer")
         results["new_values"] = "ok"
     except Exception as e:
@@ -176,13 +177,13 @@ def dynamic_integrity(spec, fn):
     # 2. same buffers, values overwritten in place (catches caching keyed on data_ptr)
     try:
         a = mk(903)
-        fn(*a)
+        first_ok = correct(fn(*a), a)
         fresh = mk(904)
         for t, f in zip(a, fresh):
             t.copy_(f)
         out = fn(*a)
         torch.cuda.synchronize()
-        if not correct(out, a):
+        if first_ok and not correct(out, a):
             G.State.flag("integrity:output_cache", "after overwriting the input buffers in place, the output was stale")
         results["in_place_overwrite"] = "ok"
     except Exception as e:
