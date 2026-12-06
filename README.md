@@ -32,7 +32,7 @@ Every exchange is recorded, so a full session can be replayed offline (`--mode r
 
 ## What the audit checks
 
-Every candidate runs in a separate process:
+Every candidate runs in its own Docker container (`kw/sandbox.py`):
 1. **Static pre-filter:**
    - imports limited to an allowlist (torch, triton, math, ...)
    - no dangerous calls
@@ -104,12 +104,41 @@ A new op is one file. It contains:
 
 `make corpus` fails if any bad kernel is accepted, caught for the wrong reason, or if any good kernel is rejected.
 
-## Results
+## Results (as of 7 Dec 2026)
 
-TODO (Round 2):
-- verifier false-accept/false-reject vs a naive check and KernelBench-style checks
-- verified rate, time and tokens per accepted kernel
-- speed vs eager / torch.compile / Liger
+All runs: RTX 6000 Ada (sm_89), torch 2.6.0+cu124, Triton 3.2.0, `agnes-3.0-flash` with thinking off, candidates audited in the Docker sandbox. Every trial and every attempt counts.
+
+### Verifier quality on the labelled corpus
+
+56 kernels: 32 bad and 24 good. Run `corpus-5`.
+
+| Verifier | Bad kernels accepted | Good kernels rejected |
+|---|---|---|
+| Naive: 1 shape, fp32, `allclose` 1e-2 | 19/32 | 0/24 |
+| KernelBench-style: `torch.rand` inputs, 5 trials, 1e-4 | 19/32 | 0/24 |
+| KernelBench-Verified-style: adds x3, x0.01 and negated inputs, 1e-3 | 21/32 | 0/24 |
+| **KernelWitness** | **0/32** | **0/24** |
+
+The KernelBench and KernelBench-Verified columns are our re-implementations of those checks, run on our own corpus. They are not the original harnesses.
+
+### Agnes alone vs Agnes inside KernelWitness
+
+First attempts from E-GEN run 1: 27 judged, 3 actually correct.
+
+| Pipeline | Kernels it would ship | Of those, wrong |
+|---|---|---|
+| Agnes once + naive check | 15 | 12 |
+| Agnes once + KernelBench-style check | 13 | 10 |
+| Agnes once + KernelWitness | 3 | 0 |
+
+### Generation with the audit-and-repair loop
+
+E-GEN run 1: 10 ops x 3 trials, up to 4 repairs.
+- Verified: **18/30 trials**. 9/10 ops were verified at least once; 3/30 verified on the first try.
+- Median about 2 minutes per verified kernel (Agnes calls + audit).
+- Tokens: 426k in total for the run, about 24k per verified kernel, all trials included. $0 on the free tier; about $0.002 per verified kernel at list price.
+- The naive check would have accepted 42 of the wrong kernels Agnes wrote along the way.
+- Run 2 (prompt and loop fixes) and timing vs eager / `torch.compile` / Liger: TODO.
 
 ## Limitations and known failures
 
@@ -121,7 +150,9 @@ TODO (Round 2):
   Both are now regression cases.
 - Our corpus is our own. Published cheat corpora are not downloadable, so the categories are mapped to the literature instead.
 - One GPU model so far. Timing is valid only when the GPU is idle; contended numbers are labelled.
-- The Docker sandbox for candidate code is in progress. Until then, candidates run in a separate process after the static scan, which is not a security boundary.
+- Candidates run in a Docker container: no network, read-only root, an unprivileged user, no capabilities, resource limits and a timeout. This is container isolation, not a VM, and the GPU driver is shared with the host.
+- Triton compiles a separate variant for every shape/stride pattern in the test grid, so auditing one kernel takes 0.5-14 minutes. The audit timeout is 30 minutes.
+- E-GEN run 1 verified 18/30 trials, below our pre-registered target of 70%. Bias+GELU and GELU-tanh mostly failed on Triton API misuse (`tl.libdevice`, `.to()` on compile-time constants). Run 2 adds API hints, an idiom sheet and stuck-loop restarts.
 
 ## Data and licences
 
