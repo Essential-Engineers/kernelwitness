@@ -72,3 +72,16 @@ def test_budget_exhausted(setup, monkeypatch):
     codes = [f"def kernel_fn(x): return {i}\n" for i in range(3)]
     res, _ = run(setup, monkeypatch, codes, ["FAIL"] * 3, repairs=2)
     assert res["status"] == "budget_exhausted" and len(res["attempts"]) == 3
+
+
+def test_minimal_feedback_sends_no_evidence(setup, monkeypatch):
+    sent = []
+
+    def transport(method, url, body, timeout):
+        sent.append(body["messages"])
+        return reply(f"def kernel_fn(x): return {len(sent)}\n")
+    client = A.Agnes(rpm=0, transport=transport, sleep=lambda s: None)
+    monkeypatch.setattr(O.SB, "audit", fake_audit_factory(["FAIL", "PASS"]))
+    O.run_op(client, S.load_spec("softmax"), "softmax", setup, 0, 2, "python", ("2.6", "3.2"), log=lambda *a: None,
+             feedback="minimal")
+    assert sent[1][-1]["content"] == O.MINIMAL_FEEDBACK

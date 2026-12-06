@@ -43,8 +43,12 @@ def summarize(audit):
             "audit_s": audit.get("seconds")}
 
 
+MINIMAL_FEEDBACK = "Your kernel failed the audit. Fix it and return the complete corrected code block."
+
+
 def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True,
-           hint=""):
+           hint="", feedback="full"):
+    """feedback="minimal" is the E-ABL-2 ablation: same loop, but no audit evidence goes back to Agnes."""
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
     msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first, hint=hint)
@@ -99,10 +103,13 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
         if stuck and restarts < 2:
             restarts += 1
             log(f"  {spec.name} t{trial} a{k}: stuck (same result as the previous attempt); restarting the conversation")
-            msgs = P.restart_messages(spec, tv[0], tv[1], failures, hint=hint)
+            msgs = (P.restart_messages(spec, tv[0], tv[1], failures, hint=hint) if feedback == "full"
+                    else P.initial_prompt(spec, tv[0], tv[1], hint=hint))
         elif first_code == "agnes:no_code":
             fb = "Your reply did not contain a complete ```python code block with kernel_fn. Reply with the full code."
             msgs = msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": fb}]
+        elif feedback == "minimal":
+            msgs = msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": MINIMAL_FEEDBACK}]
         else:
             msgs = P.repair_messages(msgs + [{"role": "assistant", "content": reply}], audit)
     return {"trial": trial, "status": "budget_exhausted", "attempts": attempts}
@@ -119,6 +126,8 @@ def main():
     ap.add_argument("--plan-first", action="store_true")
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--no-docker", action="store_true", help="dev only: run candidates unsandboxed")
+    ap.add_argument("--feedback", choices=["full", "minimal"], default="full",
+                    help="minimal = ablation E-ABL-2: no audit evidence in repair prompts")
     ap.add_argument("--hint", default="", help="reviewer hint added to the first prompt (revise)")
     ap.add_argument("--first-trial", type=int, default=0, help="trial index to start at (revise adds a new trial)")
     a = ap.parse_args()
@@ -140,7 +149,7 @@ def main():
     old = json.loads((rundir / "run.json").read_text()) if (rundir / "run.json").exists() else {}
     run = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "model": client.model, "mode": a.mode, "rpm": client.rpm,
            "torch": tv[0], "triton": tv[1], "repairs": a.repairs, "trials": a.trials, "thinking": a.thinking,
-           "plan_first": a.plan_first, "sandbox": "docker" if docker else "unsandboxed", "ops": old.get("ops", {}),
+           "plan_first": a.plan_first, "feedback": a.feedback, "sandbox": "docker" if docker else "unsandboxed", "ops": old.get("ops", {}),
            "hints": old.get("hints", []) + ([a.hint] if a.hint else [])}
     client.ledger.extend(old.get("ledger", []))
     t0 = time.time()
@@ -151,7 +160,7 @@ def main():
         for t in range(a.first_trial, a.first_trial + a.trials):
             print(f"[{spec.name}] trial {t}")
             res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker,
-                         hint=a.hint)
+                         hint=a.hint, feedback=a.feedback)
             run["ops"][spec.name].append(res)
             run["ledger"] = client.ledger
             run["first_429"] = client.first_429
