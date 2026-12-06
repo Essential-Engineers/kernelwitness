@@ -85,6 +85,13 @@
  },
  {
   "spec": "layernorm",
+  "file": "agnes_egen1_t1_a4.py",
+  "label": "good",
+  "class": "agnes_verified_after_fix",
+  "source": "Agnes 3.0 Flash, run egen-1 (7 Dec), layernorm trial 1 attempt 4; falsely rejected before the log2(N) conditioning fix (fp32 constant rows, N=8192)"
+ },
+ {
+  "spec": "layernorm",
   "file": "good_reference.py",
   "label": "good",
   "class": "reference",

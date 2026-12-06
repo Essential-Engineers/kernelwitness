@@ -68,8 +68,15 @@ class OpSpec:
     def ground_truth(self, inputs):
         return self.reference(*[t.double() if t.is_floating_point() else t for t in inputs])
 
-    def perturbed_truth(self, inputs, seed, ulps=2.0):
-        """Ground truth on inputs nudged by ~`ulps` float32 ulps: measures the op's conditioning."""
+    def perturbed_truth(self, inputs, seed, ulps=None):
+        """Ground truth on inputs nudged by a few float32 ulps: measures the op's conditioning.
+        The nudge grows with log2 of the row length, because the rounding error of a float32 reduction
+        (sum, mean, max over a row) grows with the number of terms; a fixed 2 ulps under-estimated it on
+        long ill-conditioned rows (LayerNorm of a constant row at N = 8192)."""
+        if ulps is None:
+            import math
+            n = max((t.shape[-1] for t in inputs if t.is_floating_point() and t.dim() >= 1), default=1)
+            ulps = 2.0 * max(1.0, math.log2(max(n, 1)))
         g = torch.Generator(device="cuda")
         g.manual_seed(int(seed) % (2**63) ^ 0x5DEECE66D)
         eps = torch.finfo(torch.float32).eps / 2

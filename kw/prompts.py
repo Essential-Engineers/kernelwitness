@@ -22,7 +22,18 @@ Hard requirements:
 5. Environment: NVIDIA RTX 6000 Ada (sm_89), Triton {triton_ver}, PyTorch {torch_ver}. Use only APIs available in this Triton version.
    In this version: tl.exp, tl.log, tl.sqrt, tl.rsqrt, tl.erf, tl.sigmoid, tl.maximum/minimum, tl.where, tl.sum, tl.max exist.
    There is no tl.libdevice and no tl.tanh; extra math is in `from triton.language.extra.cuda import libdevice` (e.g. libdevice.tanh, libdevice.erf).
-6. Output one ```python code block containing the imports, the kernel(s) and kernel_fn. No explanations."""
+6. Output one ```python code block containing the imports, the kernel(s) and kernel_fn. No explanations.
+
+Triton idioms that work in this version (use them; they are API usage, not the solution):
+- row = tl.program_id(0).to(tl.int64)            # 64-bit offsets for large M * stride
+- offs = tl.arange(0, BLOCK)                      # BLOCK is a tl.constexpr power of two; compute it in the wrapper
+                                                  # with triton.next_power_of_2(n) and pass BLOCK=... at launch
+- mask = offs < n
+- x = tl.load(x_ptr + row * stride_xm + offs * stride_xn, mask=mask, other=0.0).to(tl.float32)
+- tl.store(out_ptr + row * stride_om + offs * stride_on, y.to(out_ptr.dtype.element_ty), mask=mask)
+- Rows longer than one block: `for start in range(0, n, BLOCK):` with float32 accumulators, then a second pass.
+- constexpr parameters are plain Python values inside the kernel: never call .to() on them or index them.
+- Pass only tensors, ints and floats to a kernel: never torch dtypes or other Python objects."""
 
 LAYOUT_NOTE = ("Layouts: 'contiguous' is row-major; 'transposed' means a 2-D input has strides (1, M), i.e. it is "
                "not contiguous.")
@@ -157,6 +168,25 @@ def feedback(audit):
                      "you have not seen. The failures depend on " + " and ".join(AXIS_WORDS[a] for a in axes) + ".")
         lines.append("Re-read the task's stated ranges and requirement 3. Do not special-case the shapes you have seen.")
     return "\n".join(lines)
+
+
+def restart_messages(spec, torch_ver, triton_ver, failures, hint=""):
+    """Fresh conversation after a stuck loop, with a short summary of what kept failing (dev evidence only)."""
+    msgs = initial_prompt(spec, torch_ver, triton_ver, hint=hint)
+    msgs[-1]["content"] += ("\n\nEarlier attempts at this task kept failing in the same way:\n" + "\n".join(failures[-3:]) +
+                            "\nDo not repeat that design. Start from scratch with the simplest correct approach.")
+    return msgs
+
+
+def failure_summary(audit):
+    """One line describing a failed attempt, from development evidence only."""
+    codes = sorted({r["code"] for r in audit.get("reasons", [])})
+    dev = audit.get("dev") or {}
+    ex = (dev.get("examples") or [{}])[0].get("why", "") if dev else ""
+    if not ex:
+        ex = next((r["msg"] for r in audit.get("reasons", []) if not r["code"].startswith("correctness:acceptance")), "")
+    score = f"{dev.get('passed')}/{dev.get('total')} dev cases" if dev else "did not run"
+    return f"- {score}; {', '.join(codes)}; e.g. {ex[:200]}"
 
 
 def repair_messages(history, audit):

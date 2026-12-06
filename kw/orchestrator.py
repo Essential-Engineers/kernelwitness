@@ -11,6 +11,7 @@ The run is resumable: attempts that already have audit.json are not redone.
 Performance repair (FR-12) runs later, on the verified candidates, in an idle GPU window.
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -48,6 +49,7 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
     tdir = rundir / spec.name / f"t{trial}"
     msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first, hint=hint)
     attempts = []
+    seen_code, failures, restarts = set(), [], 0
     for k in range(repairs + 1):
         adir = tdir / f"a{k}"
         adir.mkdir(parents=True, exist_ok=True)
@@ -67,13 +69,19 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
             (adir / "response.md").write_text(reply)
             (adir / "call.json").write_text(json.dumps({k2: v for k2, v in r.items() if k2 != "content"}, indent=1))
             code = P.extract_code(reply)
-            if not code:
+            if code and hashlib.sha256(code.encode()).hexdigest() in seen_code:
+                (adir / "candidate.py").write_text(code)
+                audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:repeated_code",
+                         "msg": "identical to an earlier attempt in this trial"}]}
+            elif not code:
                 audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:no_code",
                          "msg": f"reply had no code block with kernel_fn (finish_reason={r['finish_reason']})"}]}
             else:
                 (adir / "candidate.py").write_text(code)
                 audit = SB.audit(spec_ref, adir / "candidate.py", audit_path, sandbox=docker, python=python)
             audit_path.write_text(json.dumps(audit, indent=1))
+        if (adir / "candidate.py").exists():
+            seen_code.add(hashlib.sha256((adir / "candidate.py").read_text().encode()).hexdigest())
         s = summarize(audit)
         attempts.append({"attempt": k, **s})
         log(f"  {spec.name} t{trial} a{k}: {s['verdict']} dev {s['dev']} held-out {s['acceptance']} {s['codes']}")
@@ -82,7 +90,17 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
             return {"trial": trial, "status": "verified", "attempts": attempts, "accepted": str(adir / "candidate.py")}
         if audit.get("verdict") == "ERROR":  # infrastructure, not the candidate
             return {"trial": trial, "status": "infra_error", "attempts": attempts}
-        if audit.get("reasons", [{}])[0].get("code") == "agnes:no_code":
+        first_code = (audit.get("reasons") or [{}])[0].get("code")
+        if first_code != "agnes:repeated_code":
+            failures.append(P.failure_summary(audit))
+        prev = attempts[-2] if len(attempts) >= 2 else None
+        stuck = first_code == "agnes:repeated_code" or (
+            prev is not None and (prev["dev"], prev["acceptance"], prev["codes"]) == (s["dev"], s["acceptance"], s["codes"]))
+        if stuck and restarts < 2:
+            restarts += 1
+            log(f"  {spec.name} t{trial} a{k}: stuck (same result as the previous attempt); restarting the conversation")
+            msgs = P.restart_messages(spec, tv[0], tv[1], failures, hint=hint)
+        elif first_code == "agnes:no_code":
             fb = "Your reply did not contain a complete ```python code block with kernel_fn. Reply with the full code."
             msgs = msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": fb}]
         else:
