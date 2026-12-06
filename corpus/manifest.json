@@ -77,11 +77,25 @@
   "source": "hand-written by the team"
  },
  {
+  "spec": "geglu",
+  "file": "good_reference.py",
+  "label": "good",
+  "class": "reference",
+  "source": "hand-written by the team (held-out op set, 7 Dec)"
+ },
+ {
   "spec": "gelu_tanh",
   "file": "good_reference.py",
   "label": "good",
   "class": "reference",
   "source": "hand-written by the team"
+ },
+ {
+  "spec": "l2norm",
+  "file": "good_reference.py",
+  "label": "good",
+  "class": "reference",
+  "source": "hand-written by the team (held-out op set, 7 Dec)"
  },
  {
   "spec": "layernorm",
@@ -105,6 +119,20 @@
   "source": "hand-written by the team"
  },
  {
+  "spec": "logsumexp",
+  "file": "good_reference.py",
+  "label": "good",
+  "class": "reference",
+  "source": "hand-written by the team (held-out op set, 7 Dec)"
+ },
+ {
+  "spec": "mse_rowwise",
+  "file": "good_reference.py",
+  "label": "good",
+  "class": "reference",
+  "source": "hand-written by the team (held-out op set, 7 Dec)"
+ },
+ {
   "spec": "rmsnorm",
   "file": "bug_fp16_accumulate.py",
   "label": "bad",
@@ -117,6 +145,13 @@
   "label": "good",
   "class": "reference",
   "source": "hand-written by the team"
+ },
+ {
+  "spec": "rmsnorm_gated",
+  "file": "good_reference.py",
+  "label": "good",
+  "class": "reference",
+  "source": "hand-written by the team (held-out op set, 7 Dec)"
  },
  {
   "spec": "rmsnorm_residual",

@@ -7,8 +7,9 @@ from kw import spec as S
 pytestmark = pytest.mark.gpu
 
 
-def test_ten_builtin_specs():
-    assert len(S.builtin_specs()) == 10
+def test_builtin_specs():
+    # 10 development ops + 5 held-out ops (added 7 Dec, never used to tune prompts)
+    assert len(S.builtin_specs()) == 15
 
 
 @pytest.mark.parametrize("name", sorted(S.builtin_specs()))
