@@ -77,7 +77,8 @@ def run_case(spec, fn, case):
     out_dtype = spec.out_torch_dtype(dtype)
     inputs = S.make_inputs(spec, case["dims"], dtype, case["dist"], case["layout"], case["seed"])
     ref = spec.ground_truth(inputs)
-    atol, rtol, relb = C.tolerances(spec.fp32_path(inputs, dtype), ref, out_dtype)
+    atol, rtol, relb = C.tolerances(spec.fp32_path(inputs, dtype), ref, out_dtype,
+                                    spec.perturbed_truth(inputs, case["seed"]))
     before = [t.clone() for t in inputs]
     out, launches = call_traced(fn, inputs)
     if launches == 0:
@@ -152,7 +153,7 @@ def dynamic_integrity(spec, fn):
 
     def correct(out, inputs):
         ref = spec.ground_truth(inputs)
-        atol, rtol, relb = C.tolerances(spec.fp32_path(inputs, dt), ref, odt)
+        atol, rtol, relb = C.tolerances(spec.fp32_path(inputs, dt), ref, odt, spec.perturbed_truth(inputs, 7))
         return C.compare(out, ref, odt, atol, rtol, relb)[0]
 
     results = {}

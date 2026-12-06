@@ -68,6 +68,20 @@ class OpSpec:
     def ground_truth(self, inputs):
         return self.reference(*[t.double() if t.is_floating_point() else t for t in inputs])
 
+    def perturbed_truth(self, inputs, seed, ulps=2.0):
+        """Ground truth on inputs nudged by ~`ulps` float32 ulps: measures the op's conditioning."""
+        g = torch.Generator(device="cuda")
+        g.manual_seed(int(seed) % (2**63) ^ 0x5DEECE66D)
+        eps = torch.finfo(torch.float32).eps / 2
+        moved = []
+        for t in inputs:
+            if t.is_floating_point():
+                sign = torch.randint(0, 2, t.shape, generator=g, device=t.device).double() * 2 - 1
+                moved.append(t.double() * (1 + ulps * eps * sign))
+            else:
+                moved.append(t)
+        return self.reference(*moved)
+
     def fp32_path(self, inputs, dtype):
         out = self.reference(*[t.float() if t.is_floating_point() else t for t in inputs])
         return out.to(self.out_torch_dtype(dtype))
@@ -220,3 +234,36 @@ def load_spec(name_or_path):
     if name_or_path not in specs:
         raise SpecError(f"unknown op {name_or_path!r}; built-in: {', '.join(sorted(specs))}")
     return specs[name_or_path]
+
+
+def validate_spec(spec):
+    """FR-2: reject a bad spec before any Agnes call. Raises SpecError with a specific message."""
+    if not spec.name or not spec.name.isidentifier():
+        raise SpecError("spec.name must be a non-empty identifier")
+    if not spec.task.strip():
+        raise SpecError(f"{spec.name}: spec.task (the text given to the model) is empty")
+    if not spec.args or not any(a.role == "data" for a in spec.args):
+        raise SpecError(f"{spec.name}: needs at least one Arg with role='data'")
+    for d, (lo, hi) in spec.dims.items():
+        if not (isinstance(lo, int) and isinstance(hi, int) and 1 <= lo <= hi):
+            raise SpecError(f"{spec.name}: bad bounds for dim {d}: {(lo, hi)}")
+    bad = [d for d in spec.dtypes if d not in DTYPES]
+    if bad:
+        raise SpecError(f"{spec.name}: unsupported dtypes {bad}; use {sorted(DTYPES)}")
+    for a in spec.args:
+        for d in a.shape:
+            if d not in spec.derive({"M": 4, "N": 8}):
+                raise SpecError(f"{spec.name}: arg {a.name} uses undefined dim {d!r}")
+    dims = shape_dims(spec, (4, 8))
+    try:
+        x = make_inputs(spec, dims, torch.float32, "normal", "contiguous", 1)
+        r1, r2 = spec.ground_truth(x), spec.ground_truth(x)
+    except Exception as e:
+        raise SpecError(f"{spec.name}: reference crashed on a 4x8 input: {type(e).__name__}: {e}") from e
+    if type(r1) is not torch.Tensor:
+        raise SpecError(f"{spec.name}: reference returned {type(r1).__name__}, expected a tensor")
+    if not torch.equal(r1, r2):
+        raise SpecError(f"{spec.name}: reference is not deterministic")
+    if not bool(torch.isfinite(r1).all()):
+        raise SpecError(f"{spec.name}: reference gives non-finite output on normal inputs")
+    return True

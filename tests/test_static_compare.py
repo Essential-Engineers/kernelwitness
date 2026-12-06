@@ -92,3 +92,29 @@ def test_tolerance_floor_and_scaling():
     assert atol == C.ATOL_FLOOR[torch.float16]
     atol, _, _ = C.tolerances(torch.full((4,), 0.5, dtype=torch.float16), ref, torch.float16)
     assert atol == pytest.approx(1.0)
+
+
+def test_subnormal_half_outputs_not_false_rejected(cuda):
+    # 1 element, true value ~1.5e-6 (fp16 subnormal range): 2 subnormal steps of error is fine
+    ref = torch.tensor([1.5e-6], dtype=torch.float64, device="cuda")
+    out = (ref + 1.2e-7).to(torch.float16)
+    atol, rtol, bound = C.tolerances(ref.to(torch.float16), ref, torch.float16)
+    assert C.compare(out, ref, torch.float16, atol, rtol, bound)[0]
+
+
+def test_ill_conditioned_layernorm_row_allowed_by_conditioning(cuda):
+    # LayerNorm of a constant fp32 row: var = 0, output = bias; rounding in the mean is amplified by 1/sqrt(eps)
+    from kw import spec as S
+    spec = S.load_spec("layernorm")
+    x = torch.full((1, 2049), 0.7, dtype=torch.float32, device="cuda")
+    w = torch.ones(2049, device="cuda")
+    b = torch.zeros(2049, device="cuda")
+    ref = spec.ground_truth((x, w, b))
+    mu = x.sum(-1, keepdim=True) / 2049  # fp32 two-pass mean: not exactly 0.7
+    d = x - mu
+    two_pass = d * torch.rsqrt((d * d).mean(-1, keepdim=True) + 1e-5) * w + b
+    atol, rtol, bound = C.tolerances(spec.fp32_path((x, w, b), torch.float32), ref, torch.float32,
+                                     spec.perturbed_truth((x, w, b), 1))
+    assert C.compare(two_pass, ref, torch.float32, atol, rtol, bound)[0]
+    # but a genuinely wrong answer on the same row is still rejected
+    assert not C.compare(two_pass + 1e-2, ref, torch.float32, atol, rtol, bound)[0]
