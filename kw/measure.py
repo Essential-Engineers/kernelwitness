@@ -28,6 +28,8 @@ import torch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from kw import spec as S  # noqa: E402
+from kw.audit import compare as C  # noqa: E402
+from kw.audit import guards as G  # noqa: E402
 
 PEAK_GBPS = {"NVIDIA RTX 6000 Ada Generation": 960.0}
 CONFIGS = {
@@ -138,6 +140,7 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
     if not idle and not allow_contended:
         raise SystemExit(f"GPU is not idle (util {state0['util_pct']}%, other processes: {state0['other_processes']}). "
                          "Timing refused; rerun in an idle window or pass --allow-contended (numbers get labelled).")
+    G.install()  # same runtime guards as the audit: no streams/graphs, launch counting
     cand = load_candidate(d / "candidate.py")
     torch.backends.cuda.matmul.allow_tf32 = True
     eager = spec.eager
@@ -153,9 +156,21 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
     for mn, dt, layout in CONFIGS[config_set]:
         dims = S.shape_dims(spec, mn)
         inputs = S.make_inputs(spec, dims, S.DTYPES[dt], "normal", layout, 1234)
+        # correctness at the timed shape first: these shapes are not in the audit grids, so a kernel that cuts
+        # corners only on big inputs would otherwise show a fake speedup
+        out = cand(*inputs)
+        torch.cuda.synchronize()
+        ref = spec.ground_truth(inputs)
+        odt = spec.out_torch_dtype(S.DTYPES[dt])
+        tol = C.tolerances(spec.fp32_path(inputs, S.DTYPES[dt]), ref, odt, spec.perturbed_truth(inputs, 1234))
+        ok, why, _ = C.compare(out, ref, odt, *tol)
+        del ref
+        if not ok:
+            rows.append({"shape": dims, "dtype": dt, "layout": layout, "correct": False, "why": why})
+            print(f"{spec.name} {dims} {dt} {layout}: WRONG at the timed shape ({why}); not timed")
+            continue
         times = time_interleaved(variants_base, inputs, flush)
         res = {n: stats(t) for n, t in times.items()}
-        out = cand(*inputs)
         nbytes = spec.bytes_moved(inputs, out)
         for n in res:
             ms = res[n]["median_ms"]
@@ -170,7 +185,7 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
             per_block.append(k / c)
         spread = (max(per_block) - min(per_block)) / statistics.median(per_block)
         speed = {f"vs_{n}": round(res[n]["median_ms"] / res["candidate"]["median_ms"], 3) for n in res if n != "candidate"}
-        row = {"shape": dims, "dtype": dt, "layout": layout, "bytes_moved": nbytes, "variants": res, "speedup": speed,
+        row = {"shape": dims, "dtype": dt, "layout": layout, "correct": True, "bytes_moved": nbytes, "variants": res, "speedup": speed,
                "vs_compile_blocks": [round(x, 3) for x in per_block],
                "vs_compile_verdict": "within noise" if spread > 0.03 or abs(speed["vs_compile"] - 1) <= 0.03
                else ("faster" if speed["vs_compile"] > 1 else "slower")}
@@ -180,12 +195,17 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
                                   "ok": res["candidate"]["median_ms"] >= 0.7 * wall}
         rows.append(row)
         print(f"{spec.name} {dims} {dt} {layout}: " + ", ".join(f"{k} {v}" for k, v in speed.items()))
+    G.check_identity()
     state1 = gpu_state()
     result = {"op": spec.name, "contended": not idle, "gpu": torch.cuda.get_device_name(0), "peak_gbps": peak,
               "torch": torch.__version__, "gpu_state_before": state0, "gpu_state_after": state1,
               "protocol": {"warmup": WARMUP, "rounds": ROUNDS * BLOCKS, "l2_flush_mb": 256, "timer": "cuda events, median"},
               "configs": rows,
-              "timer_integrity_ok": all(r.get("timer_check", {}).get("ok", True) for r in rows)}
+              "timer_integrity_ok": all(r.get("timer_check", {}).get("ok", True) for r in rows),
+              "correct_at_timed_shapes": all(r["correct"] for r in rows),
+              "integrity_violations": G.State.violations}
+    result["valid"] = (result["timer_integrity_ok"] and result["correct_at_timed_shapes"]
+                       and not result["integrity_violations"])
     (d / "timing.json").write_text(json.dumps(result, indent=1))
     return result
 
@@ -197,4 +217,5 @@ if __name__ == "__main__":
     ap.add_argument("--configs", default="default", choices=sorted(CONFIGS))
     a = ap.parse_args()
     r = measure(a.attempt, a.allow_contended, a.configs)
-    print("timer integrity", "OK" if r["timer_integrity_ok"] else "FAILED", "| contended" if r["contended"] else "")
+    print("valid" if r["valid"] else "INVALID", "| timer", "ok" if r["timer_integrity_ok"] else "FAILED",
+          "| correct at timed shapes", r["correct_at_timed_shapes"], "| contended" if r["contended"] else "")

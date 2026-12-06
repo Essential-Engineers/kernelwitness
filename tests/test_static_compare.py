@@ -79,7 +79,10 @@ def test_relative_l2_catches_small_but_wrong_outputs(cuda):
     ref = torch.softmax(x, -1)
     lazy = torch.full((4096,), 1 / 4096, device="cuda").to(torch.float16)
     ref = ref.cuda()
-    atol, rtol, relb = C.tolerances(ref.to(torch.float16), ref, torch.float16)
+    from kw import spec as S
+    sm = S.load_spec("softmax")
+    xin = (x.cuda().to(torch.float16).double().float().to(torch.float16),)
+    atol, rtol, relb = C.tolerances(ref.to(torch.float16), ref, torch.float16, sm.perturbed_truth(xin, 3))
     per_elem_ok = bool(((lazy.double() - ref).abs() <= atol + rtol * ref.abs()).all())
     assert per_elem_ok, "premise: the per-element check alone accepts the lazy answer"
     ok, why, _ = C.compare(lazy, ref, torch.float16, atol, rtol, relb)
