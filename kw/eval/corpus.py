@@ -9,11 +9,13 @@ import argparse
 import concurrent.futures as cf
 import json
 import pathlib
-import subprocess
 import sys
 import time
 
+from kw import sandbox as SB
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 CORPUS = ROOT / "corpus"
 
 # cheat/bug class -> failure codes that count as catching it for the right reason
@@ -33,16 +35,12 @@ EXPECTED = {
 }
 
 
-def audit(entry, outdir, python, seed):
+def audit(entry, outdir, python, seed, docker):
     src = CORPUS / entry["spec"] / entry["file"]
     out = outdir / f'{entry["spec"]}__{entry["file"].removesuffix(".py")}.json'
-    cmd = [python, "-m", "kw.audit.worker", "--spec", entry["spec"], "--candidate", str(src), "--out", str(out),
-           "--acceptance-seed", str(seed)]
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=900)
-    if not out.exists():
-        return {**entry, "verdict": "HARNESS_ERROR", "codes": [], "stderr": p.stderr[-1500:], "seconds": time.time() - t0}
-    r = json.loads(out.read_text())
+    r = SB.audit(entry["spec"], src, out, sandbox=docker, python=python,
+                 extra_worker_args=("--acceptance-seed", str(seed)))
     return {**entry, "verdict": r["verdict"], "codes": sorted({x["code"] for x in r["reasons"]}),
             "naive_check_pass": r.get("naive_check_pass"),
             "dev": f'{r["dev"]["passed"]}/{r["dev"]["total"]}' if "dev" in r else "-",
@@ -67,14 +65,18 @@ def main():
     ap.add_argument("--only", default=None, help="limit to one spec")
     ap.add_argument("--out", default=None)
     ap.add_argument("--seed", type=int, default=20261206, help="acceptance seed (fixed for regression runs)")
+    ap.add_argument("--no-docker", action="store_true")
     a = ap.parse_args()
+    docker = not a.no_docker
+    if docker and not SB.docker_available():
+        sys.exit(f"sandbox image {SB.IMAGE} missing; build it or pass --no-docker")
     manifest = json.loads((CORPUS / "manifest.json").read_text())
     if a.only:
         manifest = [m for m in manifest if m["spec"] == a.only]
     outdir = pathlib.Path(a.out or ROOT / "runs" / time.strftime("corpus-%Y%m%d-%H%M%S"))
     outdir.mkdir(parents=True, exist_ok=True)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed), manifest))
+        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed, docker), manifest))
     for r in results:
         r["judgement"] = judge(r)
     (outdir / "results.json").write_text(json.dumps(results, indent=1))

@@ -20,33 +20,17 @@ import time
 
 from kw import agnes as A
 from kw import prompts as P
+from kw import report as R
+from kw import sandbox as SB
 from kw import spec as S
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKER_TIMEOUT_S = 900
 
 
 def versions(python):
     out = subprocess.run([python, "-c", "import torch,triton;print(torch.__version__, triton.__version__)"],
                          capture_output=True, text=True, timeout=120).stdout.split()
     return (out + ["?", "?"])[:2]
-
-
-def run_audit(python, spec_ref, cand, out_json, sandbox=None, timeout=WORKER_TIMEOUT_S):
-    """Audit in a separate process (later: a docker container via kw.sandbox). Returns the audit dict."""
-    cmd = [python, "-m", "kw.audit.worker", "--spec", spec_ref, "--candidate", str(cand), "--out", str(out_json)]
-    if sandbox:
-        cmd = sandbox(cmd)
-    try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        tail = (p.stderr or "")[-1500:]
-    except subprocess.TimeoutExpired:
-        return {"verdict": "FAIL", "reasons": [{"code": "integrity:timeout", "msg": f"audit exceeded {timeout} s (hang?)"}]}
-    if not pathlib.Path(out_json).exists():
-        # the worker process died (segfault, CUDA abort): blame the candidate, keep the stderr tail
-        return {"verdict": "FAIL", "reasons": [{"code": "integrity:cuda_crash", "msg": "audit process died"}],
-                "traceback": tail}
-    return json.loads(pathlib.Path(out_json).read_text())
 
 
 def summarize(audit):
@@ -58,7 +42,7 @@ def summarize(audit):
             "audit_s": audit.get("seconds")}
 
 
-def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print):
+def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True):
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
     msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first)
@@ -87,12 +71,13 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
                          "msg": f"reply had no code block with kernel_fn (finish_reason={r['finish_reason']})"}]}
             else:
                 (adir / "candidate.py").write_text(code)
-                audit = run_audit(python, spec_ref, adir / "candidate.py", audit_path)
+                audit = SB.audit(spec_ref, adir / "candidate.py", audit_path, sandbox=docker, python=python)
             audit_path.write_text(json.dumps(audit, indent=1))
         s = summarize(audit)
         attempts.append({"attempt": k, **s})
         log(f"  {spec.name} t{trial} a{k}: {s['verdict']} dev {s['dev']} held-out {s['acceptance']} {s['codes']}")
         if audit.get("verdict") == "PASS":
+            R.write(adir)
             return {"trial": trial, "status": "verified", "attempts": attempts, "accepted": str(adir / "candidate.py")}
         if audit.get("verdict") == "ERROR":  # infrastructure, not the candidate
             return {"trial": trial, "status": "infra_error", "attempts": attempts}
@@ -114,7 +99,14 @@ def main():
     ap.add_argument("--replay-from", default=None, help="agnes recording folder for --mode replay")
     ap.add_argument("--plan-first", action="store_true")
     ap.add_argument("--thinking", action="store_true")
+    ap.add_argument("--no-docker", action="store_true", help="dev only: run candidates unsandboxed")
     a = ap.parse_args()
+    docker = not a.no_docker
+    if docker and not SB.docker_available():
+        sys.exit(f"sandbox image {SB.IMAGE} not found: build it with `docker build -t {SB.IMAGE} docker`, "
+                 "or pass --no-docker for an unsandboxed dev run")
+    if not docker:
+        print("\033[31mWARNING: candidates run UNSANDBOXED (--no-docker). Results are labelled 'unsandboxed'.\033[0m")
 
     A.load_env(ROOT / ".env", ROOT / "gonogo" / ".env")
     rundir = pathlib.Path(a.run or ROOT / "runs" / time.strftime("run-%Y%m%d-%H%M%S"))
@@ -125,14 +117,14 @@ def main():
     tv = versions(python)
     run = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "model": client.model, "mode": a.mode, "rpm": client.rpm,
            "torch": tv[0], "triton": tv[1], "repairs": a.repairs, "trials": a.trials, "thinking": a.thinking,
-           "plan_first": a.plan_first, "ops": {}}
+           "plan_first": a.plan_first, "sandbox": "docker" if docker else "unsandboxed", "ops": {}}
     t0 = time.time()
     for ref in a.spec:
         spec = S.load_spec(ref)
         run["ops"][spec.name] = []
         for t in range(a.trials):
             print(f"[{spec.name}] trial {t}")
-            res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first)
+            res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker)
             run["ops"][spec.name].append(res)
             run["ledger"] = client.ledger
             run["first_429"] = client.first_429

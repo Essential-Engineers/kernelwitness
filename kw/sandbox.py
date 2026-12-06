@@ -1,0 +1,83 @@
+"""Run the audit worker on an untrusted candidate, inside a Docker container (FR-70..73).
+
+Container: no network, read-only root, tmpfs /tmp, unprivileged user, no capabilities, pid/memory/CPU limits,
+one GPU. Only the harness code, the spec and the candidate are mounted (read-only), plus one writable folder
+for the result. bwrap is not used: AppArmor on the dev host blocks unprivileged user namespaces.
+
+`audit(...)` returns the audit dict. With sandbox=False it runs the worker as a plain subprocess and labels
+the result "unsandboxed".
+"""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+IMAGE = os.environ.get("KW_SANDBOX_IMAGE", "kernelwitness-sandbox:0.1")
+DEFAULT_TIMEOUT = 900
+
+
+def docker_available():
+    if not shutil.which("docker"):
+        return False
+    p = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True)
+    return p.returncode == 0
+
+
+def _docker_cmd(name, spec_ref, cand, outdir, gpu="0", extra_args=()):
+    mounts = ["-v", f"{ROOT / 'kw'}:/kw/kw:ro", "-v", f"{cand}:/in/candidate.py:ro", "-v", f"{outdir}:/out"]
+    spec_arg = spec_ref
+    p = pathlib.Path(str(spec_ref))
+    if p.suffix == ".py" and p.exists():
+        mounts += ["-v", f"{p.resolve()}:/in/spec.py:ro"]
+        spec_arg = "/in/spec.py"
+    return ["docker", "run", "--rm", "--name", name,
+            "--network", "none", "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g",
+            "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--pids-limit", "512", "--memory", "24g", "--cpus", "8",
+            "--gpus", f"device={gpu}", "-e", "PYTHONPATH=/kw", *mounts, *extra_args, IMAGE,
+            "python", "-m", "kw.audit.worker", "--spec", spec_arg, "--candidate", "/in/candidate.py",
+            "--out", "/out/audit.json"]
+
+
+def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None):
+    cand = pathlib.Path(cand).resolve()
+    out_json = pathlib.Path(out_json)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    if sandbox:
+        outdir = pathlib.Path(tempfile.mkdtemp(prefix="kw-audit-", dir=out_json.parent))
+        os.chmod(outdir, 0o777)  # the container runs as nobody
+        name = f"kw-audit-{uuid.uuid4().hex[:10]}"
+        cmd = _docker_cmd(name, spec_ref, cand, outdir) + list(extra_worker_args)
+        produced = outdir / "audit.json"
+    else:
+        cmd = [python or sys.executable, "-m", "kw.audit.worker", "--spec", str(spec_ref), "--candidate", str(cand),
+               "--out", str(out_json), *extra_worker_args]
+        produced = out_json
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+        tail = (p.stderr or "")[-1500:]
+    except subprocess.TimeoutExpired:
+        if sandbox:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+        res = {"verdict": "FAIL", "reasons": [{"code": "integrity:timeout", "msg": f"audit exceeded {timeout} s (hang?)"}]}
+        tail = ""
+    else:
+        if produced.exists():
+            res = json.loads(produced.read_text())
+        elif sandbox and ("Unable to find image" in tail or "could not select device driver" in tail
+                          or "docker: Error" in tail):
+            res = {"verdict": "ERROR", "reasons": [{"code": "infra:sandbox", "msg": tail[-400:]}]}
+        else:  # worker died: segfault, CUDA abort, killed by a limit
+            res = {"verdict": "FAIL", "reasons": [{"code": "integrity:cuda_crash",
+                                                   "msg": f"audit process died (exit {p.returncode})"}],
+                   "traceback": tail}
+    res["sandbox"] = "docker:" + IMAGE if sandbox else "unsandboxed"
+    out_json.write_text(json.dumps(res, indent=1, default=str))
+    if sandbox:
+        shutil.rmtree(outdir, ignore_errors=True)
+    return res
