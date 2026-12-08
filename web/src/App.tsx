@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Disclosure, DisclosurePanel, Heading, ListBox, ListBoxItem, Switch } from "react-aria-components";
 import { usePoll, type AttemptDetail, type Op, type Recording, type RunDetail, type RunRow, type Status } from "./api";
-import { Certificate, VERDICT_WORD, verdictClass } from "./Certificate";
+import { Certificate, verdictClass } from "./Certificate";
+
+const CHIP_WORD: Record<string, string> = { PASS: "Verified", FAIL: "Failed", REJECTED: "Rejected" };
 import { DecisionBar } from "./DecisionBar";
 import { NewRun } from "./NewRun";
 
@@ -41,8 +43,8 @@ function AttemptSequence({ trials, statuses, selected, onSelect }: {
                   <Button className={`attempt ${verdictClass(a.verdict)}`} aria-current={selected === key ? "true" : undefined}
                     onPress={() => onSelect(key)}>
                     <span className="a-n">Attempt {Number(a.attempt.slice(1)) + 1}</span>
-                    <span className="a-v">{VERDICT_WORD[a.verdict ?? ""] ?? "Auditing"}</span>
-                    <span className="a-c">{a.acceptance ? `held-out ${a.acceptance[0]}/${a.acceptance[1]}` : a.dev ? `dev ${a.dev[0]}/${a.dev[1]}` : "not run"}</span>
+                    <span className="a-v">{CHIP_WORD[a.verdict ?? ""] ?? "Auditing"}</span>
+                    <span className="a-c">{a.acceptance ? `${a.acceptance[0]}/${a.acceptance[1]} held-out` : a.dev ? `${a.dev[0]}/${a.dev[1]} dev` : "not run"}</span>
                   </Button>
                 </li>
               );
@@ -89,9 +91,10 @@ function RunView({ id }: { id: string }) {
   return (
     <div className="run">
       <header className="run-head">
-        <div>
+        <div className="run-title">
           <h1>{curOp ?? "Waiting for the first attempt"}</h1>
-          <p className="dim">Run {d.id}{d.mode ? `, ${d.mode === "replay" ? "replayed recording" : "live Agnes"}` : ""}{d.running ? ", in progress" : ""}</p>
+          <p className="dim">{d.id}{d.mode ? `, ${d.mode === "replay" ? "replayed recording" : "live Agnes"}` : ""}</p>
+          {d.running && <span className="live">Running</span>}
         </div>
         <dl className="spend">
           <div><dt>Agnes calls</dt><dd>{d.agnes.calls}</dd></div>
@@ -117,7 +120,7 @@ function RunView({ id }: { id: string }) {
         </>
       )}
       {d.log && (
-        <Disclosure className="source runlog">
+        <Disclosure className="disc runlog">
           <Heading level={3}><Button slot="trigger">Run log</Button></Heading>
           <DisclosurePanel><pre><code>{d.log}</code></pre></DisclosurePanel>
         </Disclosure>
@@ -138,13 +141,13 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <span className="mark">KernelWitness</span>
+        <span className="mark"><span className="mark-sq" aria-hidden="true" />KernelWitness</span>
         <StatusLine s={status.data} />
         <NewRun ops={ops.data ?? []} recs={recs.data ?? []} status={status.data}
           onStarted={(id) => { setSel(id); runs.reload(); }} />
       </header>
       <nav className="rail" aria-label="Runs">
-        <h2>Runs</h2>
+        <div className="rail-h"><h2>Runs</h2>{runs.data && <span className="dim">{runs.data.length}</span>}</div>
         <Switch isSelected={all} onChange={setAll} className="switch"><span className="track" aria-hidden="true" />Include evaluation runs</Switch>
         {runs.data && runs.data.length > 0 ? (
           <ListBox aria-label="Runs" selectionMode="single" selectedKeys={current ? [current] : []} className="runs"

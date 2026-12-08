@@ -1,5 +1,6 @@
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import type { Pattern } from "./api";
+import { Panel } from "./Panel";
 
 const AXES: { key: string; label: string }[] = [
   { key: "shape", label: "Shape" },
@@ -29,16 +30,13 @@ function parse(cell: string): [number, number] {
   return [p || 0, t || 0];
 }
 
-/** One square per test case: filled = passed, red = failed. */
+/** One mark per test case, in run order: green passed, red failed. */
 function Strip({ passed, total, label }: { passed: number; total: number; label: string }) {
-  const size = 8, gap = 2, perRow = 15;
-  const rows = Math.ceil(total / perRow);
-  const w = Math.min(total, perRow) * (size + gap);
-  const h = rows * (size + gap);
+  const w = 3, gap = 1, h = 12;
   return (
-    <svg className="strip" width={w} height={h} role="img" aria-label={`${label}: ${passed} of ${total} cases pass`}>
+    <svg className="strip" width={total * (w + gap)} height={h} role="img" aria-label={`${label}: ${passed} of ${total} cases pass`}>
       {Array.from({ length: total }, (_, i) => (
-        <rect key={i} x={(i % perRow) * (size + gap)} y={Math.floor(i / perRow) * (size + gap)} width={size} height={size}
+        <rect key={i} x={i * (w + gap)} y={0} width={w} height={h}
           className={i < passed ? "die pass" : "die fail"} style={{ animationDelay: `${Math.min(i, 60) * 6}ms` }} />
       ))}
     </svg>
@@ -61,11 +59,8 @@ export function EvidenceSet({ title, note, pattern, targeted, counts }: { title:
   const passed = counts?.passed ?? 0;
   const axes = AXES.filter((a) => pattern[a.key]);
   return (
-    <section className="evidence-set">
-      <header className="evidence-head">
-        <h3>{title}</h3>
-        <p className="count"><strong>{passed}</strong> of {total} pass</p>
-      </header>
+    <Panel title={title} className={"evidence-set" + (passed < total ? " has-fail" : "")}
+      meta={<span className="count"><strong>{passed}</strong> of {total} pass</span>}>
       <p className="note">{note}</p>
       <Tabs defaultSelectedKey={worstAxis(pattern)}>
         <TabList aria-label={`${title}, grouped by`} className="axis-tabs">
@@ -107,6 +102,6 @@ export function EvidenceSet({ title, note, pattern, targeted, counts }: { title:
           </tbody>
         </table>
       )}
-    </section>
+    </Panel>
   );
 }

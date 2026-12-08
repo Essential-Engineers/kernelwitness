@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Label, TextArea, TextField } from "react-aria-components";
+import { Button, Input, Label, TextField } from "react-aria-components";
 import { api, type Decision, type Verdict } from "./api";
 
 const DONE: Record<string, string> = { approve: "Approved", reject: "Rejected", revise: "Sent back to Agnes" };
@@ -25,17 +25,17 @@ export function DecisionBar({ run, op, trial, attempt, verdict, decisions, onDec
   return (
     <footer className="decision" aria-label="Decision">
       <TextField value={note} onChange={setNote} className="note-field">
-        <Label>Note for the decision log. To send it back, say what Agnes should change.</Label>
-        <TextArea rows={2} />
+        <Label>Note</Label>
+        <Input placeholder={verdict === "PASS" ? "Optional note for the decision log" : "Say what Agnes should change, then send it back"} />
       </TextField>
       <div className="decide-actions">
+        <Button className="btn danger" isDisabled={!!busy} onPress={() => decide("reject")}>Reject</Button>
+        <Button className="btn" isDisabled={!note.trim() || !!busy} onPress={() => decide("revise")}>Send back to Agnes</Button>
         <Button className="btn primary" isDisabled={verdict !== "PASS" || !!busy} onPress={() => decide("approve")}>
           {busy === "approve" ? "Exporting" : "Approve and export"}
         </Button>
-        <Button className="btn" isDisabled={!note.trim() || !!busy} onPress={() => decide("revise")}>Send back to Agnes</Button>
-        <Button className="btn danger" isDisabled={!!busy} onPress={() => decide("reject")}>Reject</Button>
       </div>
-      {verdict !== "PASS" && <p className="hint">Only a verified kernel can be approved.</p>}
+      <p className="hint">{verdict !== "PASS" ? "Only a verified kernel can be approved. Sending it back needs a note." : "Approving exports the kernel as a standalone PyTorch op with its witness."}</p>
       {err && <p className="error" role="alert">{err}</p>}
       {mine.length > 0 && (
         <ul className="log">

@@ -1,6 +1,7 @@
 import { Button, Disclosure, DisclosurePanel, Heading } from "react-aria-components";
 import type { AttemptDetail, TimingConfig, Verdict } from "./api";
 import { EvidenceSet } from "./Evidence";
+import { Panel } from "./Panel";
 
 export const VERDICT_WORD: Record<string, string> = {
   PASS: "Verified", FAIL: "Failed the audit", REJECTED: "Rejected before running",
@@ -25,49 +26,72 @@ function summary(d: AttemptDetail): string {
   return first ? first.msg.charAt(0).toUpperCase() + first.msg.slice(1) + "." : "The audit did not finish.";
 }
 
-/** The story in one row: the same kernel judged by a naive check, a KernelBench-style check, and the full audit. */
+/** The story in one table: the same kernel judged by a naive check, two benchmark-style checks, and the full audit. */
 function Judges({ d }: { d: AttemptDetail }) {
   const b = d.benchmark_style_checks ?? {};
   const rows: [string, string, boolean | null | undefined][] = [
     ["Naive check", "One shape, float32, loose tolerance", d.witness.naive_check_pass],
-    ["KernelBench-style check", "Random inputs, 5 trials", b.kernelbench_style],
+    ["KernelBench-style", "Random inputs, 5 trials", b.kernelbench_style],
     ["KernelBench-Verified-style", "Adds scaled and negated inputs", b.kbv_style],
-    ["KernelWitness", "Held-out shapes, layouts and integrity checks", d.witness.verdict === "PASS"],
+    ["KernelWitness", "Held-out shapes, layouts, integrity checks", d.witness.verdict === "PASS"],
   ];
   const fooled = d.witness.verdict !== "PASS" && rows.slice(0, 3).some((r) => r[2]);
   return (
-    <section className={"judges" + (fooled ? " fooled" : "")} aria-labelledby="judges-h">
-      <h3 id="judges-h">Same kernel, four checks</h3>
-      <ol>
-        {rows.map(([name, how, ok]) => (
-          <li key={name} className={ok == null ? "j-na" : ok ? "j-pass" : "j-fail"}>
-            <span className="j-mark" aria-hidden="true" />
-            <span className="j-name">{name}</span>
-            <span className="j-how">{how}</span>
-            <span className="j-res">{ok == null ? "Not run" : ok ? "Would ship it" : "Catches it"}</span>
-          </li>
-        ))}
-      </ol>
-      {fooled && <p className="callout">A weaker check would have shipped this wrong kernel.</p>}
-    </section>
+    <Panel title="Same kernel, four checks" className={"judges" + (fooled ? " fooled" : "")}
+      meta={fooled ? <span className="warn-text">A weaker check would have shipped this wrong kernel</span> : undefined}>
+      <table className="grid-table">
+        <tbody>
+          {rows.map(([name, how, ok]) => (
+            <tr key={name} className={ok == null ? "j-na" : ok ? "j-pass" : "j-fail"}>
+              <td className="j-mark-c"><span className="j-mark" aria-hidden="true" /></td>
+              <th scope="row">{name}</th>
+              <td className="dim">{how}</td>
+              <td className="j-res">{ok == null ? "Not run" : name === "KernelWitness" ? (ok ? "Verified" : "Catches it") : ok ? "Would ship it" : "Catches it"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
+  );
+}
+
+function Problems({ d }: { d: AttemptDetail }) {
+  const w = d.witness;
+  return (
+    <Panel title="What went wrong" className="problems">
+      <ul className="reasons">
+        {w.reasons.map((r, i) => <li key={i}><span className="tag fail">{r.code.split(":")[0]}</span><span>{r.msg}</span></li>)}
+      </ul>
+      {d.examples.length > 0 && (
+        <table className="grid-table examples">
+          <caption>First failing development cases. Held-out failures stay hidden from Agnes.</caption>
+          <tbody>
+            {d.examples.map((e, i) => (
+              <tr key={i}><th scope="row">{Object.entries(e.dims).map(([k, v]) => `${k}=${v}`).join(", ")}, {e.dtype}, {e.layout}</th><td>{e.why}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
   );
 }
 
 function Integrity({ d }: { d: AttemptDetail }) {
   const ran = d.witness.verdict !== "REJECTED";
+  const items = d.witness.integrity;
+  const ok = items.filter((c) => c.ok).length;
   return (
-    <section aria-labelledby="int-h">
-      <h3 id="int-h">Integrity checks</h3>
+    <Panel title="Integrity checks" meta={ran ? `${ok} of ${items.length} pass` : undefined} className="integrity">
       {!ran ? <p className="note">Not run: the kernel was rejected before it executed.</p> : (
         <ul className="checks">
-          {d.witness.integrity.map((c) => (
+          {items.map((c) => (
             <li key={c.code} className={c.ok ? "c-ok" : "c-bad"}>
-              <span className="c-mark" aria-label={c.ok ? "passed" : "failed"} />{c.check}
+              <span className="c-mark" role="img" aria-label={c.ok ? "passed" : "failed"} />{c.check}
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -75,97 +99,85 @@ function x(v: number | undefined) { return v == null ? "-" : `${v.toFixed(2)}x`;
 
 function Speed({ configs, condition }: { configs: TimingConfig[]; condition: string }) {
   return (
-    <section aria-labelledby="speed-h">
-      <h3 id="speed-h">Speed</h3>
-      <p className="note">Speedup is baseline time divided by kernel time; above 1 means the kernel is faster. GPU condition while timing: {condition.replace("_", " ")}.</p>
-      <table className="speed">
+    <Panel title="Speed" meta={`Baseline time / kernel time, above 1 is faster. GPU ${condition.replace("_", " ")} while timing.`}>
+      <table className="grid-table speed">
         <thead>
-          <tr><th scope="col">Shape</th><th scope="col" className="l">Type</th><th scope="col" className="l">Layout</th><th scope="col">Kernel</th><th scope="col">vs eager</th><th scope="col">vs torch.compile</th><th scope="col">vs Liger</th><th scope="col">Of peak bandwidth</th></tr>
+          <tr><th scope="col">Shape</th><th scope="col">Type</th><th scope="col">Layout</th><th scope="col" className="r">Kernel</th>
+            <th scope="col" className="r">vs eager</th><th scope="col" className="r">vs torch.compile</th><th scope="col" className="r">vs Liger</th><th scope="col" className="r">Of peak bandwidth</th></tr>
         </thead>
         <tbody>
           {configs.filter((c) => c.correct).map((c, i) => (
             <tr key={i}>
-              <th scope="row">{c.shape.M.toLocaleString("en-US")} x {c.shape.N.toLocaleString("en-US")}</th>
+              <th scope="row" className="tnum">{c.shape.M.toLocaleString("en-US")} x {c.shape.N.toLocaleString("en-US")}</th>
               <td>{c.dtype}</td><td>{c.layout}</td>
-              <td className="num">{c.variants.candidate?.median_ms.toFixed(3)} ms</td>
-              <td className="num">{x(c.speedup.vs_eager)}</td>
-              <td className={"num" + ((c.speedup.vs_compile ?? 0) >= 1 ? " faster" : "")}>{x(c.speedup.vs_compile)}</td>
-              <td className="num">{x(c.speedup.vs_liger)}</td>
-              <td className="num">{c.variants.candidate?.pct_peak != null ? `${c.variants.candidate.pct_peak}%` : "-"}</td>
+              <td className="r tnum">{c.variants.candidate?.median_ms.toFixed(3)} ms</td>
+              <td className="r tnum">{x(c.speedup.vs_eager)}</td>
+              <td className={"r tnum" + ((c.speedup.vs_compile ?? 0) >= 1 ? " faster" : "")}>{x(c.speedup.vs_compile)}</td>
+              <td className="r tnum">{x(c.speedup.vs_liger)}</td>
+              <td className="r tnum">{c.variants.candidate?.pct_peak != null ? `${c.variants.candidate.pct_peak}%` : "-"}</td>
             </tr>
           ))}
         </tbody>
       </table>
-    </section>
+    </Panel>
   );
 }
 
 export function Certificate({ d }: { d: AttemptDetail }) {
   const w = d.witness;
   const vc = verdictClass(w.verdict);
+  const failing = w.verdict !== "PASS" && w.reasons.length > 0;
   return (
-    <article className="certificate" aria-label={`Audit of ${d.op}, ${d.trial}, ${d.attempt}`}>
+    <article className="cert" aria-label={`Audit of ${d.op}, ${d.trial}, ${d.attempt}`}>
       <header className={`verdict ${vc}`}>
-        <div className="bin" aria-hidden="true" />
-        <div>
-          <h2>{VERDICT_WORD[w.verdict ?? ""] ?? "Auditing"}</h2>
-          <p>{summary(d)}</p>
-          <dl className="ident">
+        <div className="verdict-main">
+          <span className="bin" aria-hidden="true" />
+          <div>
+            <h2>{VERDICT_WORD[w.verdict ?? ""] ?? "Auditing"}</h2>
+            <p>{summary(d)}</p>
+          </div>
+        </div>
+        <dl className="ident">
           <div><dt>Kernel</dt><dd>{d.op}, trial {Number(d.trial.slice(1)) + 1}, attempt {Number(d.attempt.slice(1)) + 1}</dd></div>
           <div><dt>Written by</dt><dd>{w.agnes.model}</dd></div>
           <div><dt>Audit took</dt><dd>{d.audit_seconds != null ? `${d.audit_seconds.toFixed(1)} s` : "-"}</dd></div>
           <div><dt>Sandbox</dt><dd>{w.environment.sandbox?.startsWith("docker") ? "Docker, no network" : w.environment.sandbox ?? "-"}</dd></div>
-          </dl>
-        </div>
+        </dl>
       </header>
 
-      {w.verdict !== "PASS" && w.reasons.length > 0 && (
-        <section aria-labelledby="why-h">
-          <h3 id="why-h">What went wrong</h3>
-          <ul className="reasons">
-            {w.reasons.map((r, i) => <li key={i}><span className="code">{r.code.split(":")[0]}</span>{r.msg}</li>)}
-          </ul>
-          {d.examples.length > 0 && (
-            <table className="examples">
-              <caption>First failing development cases (held-out failures stay hidden from Agnes)</caption>
-              <tbody>
-                {d.examples.map((e, i) => (
-                  <tr key={i}><th scope="row">{Object.entries(e.dims).map(([k, v]) => `${k}=${v}`).join(", ")}, {e.dtype}, {e.layout}</th><td>{e.why}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-      )}
+      <div className="cols">
+        <Judges d={d} />
+        {failing ? <Problems d={d} /> : <Integrity d={d} />}
+      </div>
 
-      <Judges d={d} />
-
-      <div className="evidence">
+      <div className="cols even">
         {d.pattern.dev && <EvidenceSet title="Development cases" pattern={d.pattern.dev} counts={w.correctness.dev}
           note="Fixed cases. When the kernel fails one, Agnes is told which and why." />}
         {d.pattern.acceptance && <EvidenceSet title="Held-out cases" pattern={d.pattern.acceptance} targeted={d.pattern.targeted} counts={w.correctness.acceptance}
-          note="Fresh shapes and seeds drawn for this audit only. Agnes never sees them, only which group failed." />}
-        {!d.pattern.dev && !d.pattern.acceptance && <p className="note">No test cases ran for this attempt.</p>}
+          note="Drawn fresh for this audit. Agnes never sees them, only which group failed." />}
+        {!d.pattern.dev && !d.pattern.acceptance && <Panel title="Test cases"><p className="note">No test cases ran for this attempt.</p></Panel>}
       </div>
 
-      <Integrity d={d} />
+      {failing && <Integrity d={d} />}
       {w.timing ? <Speed configs={w.timing.configs} condition={w.timing.gpu_condition} /> : (
-        <section><h3>Speed</h3><p className="note">Not timed yet. Timing runs only on a quiet GPU, after the kernel is verified.</p></section>
+        <Panel title="Speed"><p className="note">Not timed yet. Timing runs only on a quiet GPU, after the kernel is verified.</p></Panel>
       )}
 
-      {d.source && (
-        <Disclosure className="source">
-          <Heading level={3}><Button slot="trigger">Kernel source ({d.source.split("\n").length} lines)</Button></Heading>
-          <DisclosurePanel><pre><code>{d.source}</code></pre></DisclosurePanel>
+      <div className="disclosures">
+        {d.source && (
+          <Disclosure className="disc">
+            <Heading level={3}><Button slot="trigger">Kernel source <span className="dim">{d.source.split("\n").length} lines</span></Button></Heading>
+            <DisclosurePanel><pre><code>{d.source}</code></pre></DisclosurePanel>
+          </Disclosure>
+        )}
+        <Disclosure className="disc">
+          <Heading level={3}><Button slot="trigger">Reproduce this audit</Button></Heading>
+          <DisclosurePanel>
+            <p className="note">Same held-out seed, so the same cases. Candidate sha256 {w.candidate_sha256?.slice(0, 16)}.</p>
+            <pre><code>{w.replay}</code></pre>
+          </DisclosurePanel>
         </Disclosure>
-      )}
-      <Disclosure className="source">
-        <Heading level={3}><Button slot="trigger">Reproduce this audit</Button></Heading>
-        <DisclosurePanel>
-          <p className="note">Same held-out seed, so the same cases. Candidate sha256 {w.candidate_sha256?.slice(0, 16)}.</p>
-          <pre><code>{w.replay}</code></pre>
-        </DisclosurePanel>
-      </Disclosure>
+      </div>
     </article>
   );
 }
