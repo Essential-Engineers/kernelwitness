@@ -4,6 +4,7 @@ from kw.spec import Arg, OpSpec
 
 class LogSumExp(OpSpec):
     name = "logsumexp"
+    masked_inputs = True  # -inf entries (attention masks) are valid inputs
     args = (Arg("x", ("M", "N")),)
     out_dtype = "float32"
     task = """Row-wise logsumexp.

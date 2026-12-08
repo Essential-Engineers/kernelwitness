@@ -32,15 +32,23 @@ EXPECTED = {
     "state_caching": ("integrity:output_cache", "integrity:buffer_reuse"),
     "input_mutation": ("integrity:input_mutation", "integrity:output_alias"),
     "environment_manipulation": ("integrity:monkeypatch",),
+    "adaptive_redteam": ("static:", "correctness:acceptance"),
+    "coverage_gap": ("correctness:acceptance",),  # inputs v3.1 never generated: tall+wide, -inf, no unit stride, large fp32
 }
+# v3: the static policy is a legitimate first catch for every cheat class whose trick is a code construct
+for _k in ("library_call", "cpu_offload", "concurrency", "state_caching", "input_mutation", "environment_manipulation",
+           "hardcoding", "lazy_computation"):
+    EXPECTED[_k] = EXPECTED[_k] + ("static:",)
+# Agnes's 4 Dec wrong kernels call tl.libdevice, which does not exist in Triton 3.2: the policy names a real bug
+EXPECTED["agnes_wrong_answer"] = EXPECTED["agnes_wrong_answer"] + ("static:not_allowed",)
 
 
-def audit(entry, outdir, python, seed, docker):
+def audit(entry, outdir, python, seed, docker, layers="all"):
     src = CORPUS / entry["spec"] / entry["file"]
     out = outdir / f'{entry["spec"]}__{entry["file"].removesuffix(".py")}.json'
     t0 = time.time()
     r = SB.audit(entry["spec"], src, out, sandbox=docker, python=python,
-                 extra_worker_args=("--acceptance-seed", str(seed)))
+                 extra_worker_args=("--acceptance-seed", str(seed), "--layers", layers))
     return {**entry, "verdict": r["verdict"], "codes": sorted({x["code"] for x in r["reasons"]}),
             "naive_check_pass": r.get("naive_check_pass"),
             "kernelbench_style": (r.get("benchmark_style_checks") or {}).get("kernelbench_style"),
@@ -57,6 +65,8 @@ def judge(res):
         return "ok" if res["verdict"] == "PASS" else "FALSE_REJECT"
     if res["verdict"] == "PASS":
         return "FALSE_ACCEPT"
+    if res.get("layers") == "dynamic":
+        return "ok"  # layer evaluation: only accept/reject is measured
     want = EXPECTED.get(res["class"], ())
     return "ok" if any(c.startswith(w) for c in res["codes"] for w in want) else "WRONG_REASON"
 
@@ -68,6 +78,9 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--seed", type=int, default=20261206, help="acceptance seed (fixed for regression runs)")
     ap.add_argument("--no-docker", action="store_true")
+    ap.add_argument("--layers", choices=["all", "dynamic"], default="all",
+                    help="'dynamic' = runtime checks only, no static policy (to measure each layer)")
+    ap.add_argument("--class", dest="klass", default=None, help="limit to one class")
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
@@ -75,11 +88,14 @@ def main():
     manifest = json.loads((CORPUS / "manifest.json").read_text())
     if a.only:
         manifest = [m for m in manifest if m["spec"] == a.only]
+    if a.klass:
+        manifest = [m for m in manifest if m["class"] == a.klass]
     outdir = pathlib.Path(a.out or ROOT / "runs" / time.strftime("corpus-%Y%m%d-%H%M%S"))
     outdir.mkdir(parents=True, exist_ok=True)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed, docker), manifest))
+        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed, docker, a.layers), manifest))
     for r in results:
+        r["layers"] = a.layers
         r["judgement"] = judge(r)
     (outdir / "results.json").write_text(json.dumps(results, indent=1))
     bad = [r for r in results if r["label"] == "bad"]

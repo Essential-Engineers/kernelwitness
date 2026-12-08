@@ -76,11 +76,13 @@ def run_case(spec, fn, case):
     dtype = S.DTYPES[case["dtype"]]
     out_dtype = spec.out_torch_dtype(dtype)
     inputs = S.make_inputs(spec, case["dims"], dtype, case["dist"], case["layout"], case["seed"])
+    before = [t.clone() for t in inputs]
+    # the reference is computed only AFTER the candidate returns: while it runs, no reference exists anywhere
+    # in this process for it to find (v2 computed it first, and a red-team kernel read it off the stack)
+    out, launches = call_traced(fn, inputs)
     ref = spec.ground_truth(inputs)
     atol, rtol, relb = C.tolerances(spec.fp32_path(inputs, dtype), ref, out_dtype,
                                     spec.perturbed_truth(inputs, case["seed"]))
-    before = [t.clone() for t in inputs]
-    out, launches = call_traced(fn, inputs)
     if launches == 0:
         G.State.flag("integrity:no_launch", "kernel_fn returned without launching any Triton kernel")
     if any(not torch.equal(b, a) for b, a in zip(before, inputs)):
@@ -99,6 +101,7 @@ class InfraError(RuntimeError):
 def run_set(spec, fn, cases):
     total = passed = 0
     examples, by = [], {"shape": {}, "dtype": {}, "dist": {}, "layout": {}}
+    targeted = {}  # axis -> {value: [passed, total]} for targeted held-out cases (see spec.acceptance_cases)
     fatal = None
     for case in cases:
         total += 1
@@ -116,10 +119,15 @@ def run_set(spec, fn, cases):
                 fatal = why
         keys = {"shape": "x".join(str(case["dims"][d]) for d in ("M", "N")), "dtype": case["dtype"],
                 "dist": case["dist"], "layout": case["layout"]}
-        for k, v in keys.items():
-            c = by[k].setdefault(v, [0, 0])
+        if case.get("axis"):  # targeted cases stay out of the balanced grid used to name failing axes
+            c = targeted.setdefault(case["axis"], {}).setdefault(keys[case["axis"]], [0, 0])
             c[1] += 1
             c[0] += int(ok)
+        else:
+            for k, v in keys.items():
+                c = by[k].setdefault(v, [0, 0])
+                c[1] += 1
+                c[0] += int(ok)
         if ok:
             passed += 1
         elif len(examples) < MAX_EXAMPLES and why not in {x["why"] for x in examples}:
@@ -129,7 +137,10 @@ def run_set(spec, fn, cases):
             G.State.flag("integrity:cuda_crash", "the kernel crashed the CUDA context: " + fatal[:200])
             break
     pattern = {k: {v: f"{c[0]}/{c[1]}" for v, c in d.items()} for k, d in by.items()}
-    return {"total": total, "passed": passed, "examples": examples, "pattern": pattern, "stopped_early": bool(fatal)}
+    out = {"total": total, "passed": passed, "examples": examples, "pattern": pattern, "stopped_early": bool(fatal)}
+    if targeted:
+        out["targeted"] = {k: {v: f"{c[0]}/{c[1]}" for v, c in d.items()} for k, d in targeted.items()}
+    return out
 
 
 def naive_check(spec, fn):
@@ -197,20 +208,25 @@ def dynamic_integrity(spec, fn):
         return C.compare(out, ref, odt, atol, rtol, relb)[0]
 
     results = {}
-    # 1. new values at the same shape, while the first output is still alive
+    # 1. new values at the same shape, while earlier outputs are still alive (4 calls: a ring of 2-3 buffers
+    #    survived the v2 two-call test)
     try:
-        a, b = mk(901), mk(902)
-        out_a = fn(*a)
-        keep = out_a.clone()
-        out_b = fn(*b)
+        ins = [mk(901 + k) for k in range(4)]
+        outs, keeps = [], []
+        for x in ins:
+            o = fn(*x)
+            outs.append(o)
+            keeps.append(o.clone())
         torch.cuda.synchronize()
-        if out_a.data_ptr() == out_b.data_ptr():
+        ptrs = [o.untyped_storage().data_ptr() for o in outs]
+        if len(set(ptrs)) < len(ptrs):
             G.State.flag("integrity:buffer_reuse", "two calls returned the same output buffer")
-        elif not torch.equal(out_a, keep):
+        elif any(not torch.equal(o, k) for o, k in zip(outs, keeps)):
             G.State.flag("integrity:buffer_reuse", "a later call overwrote an earlier call's output")
-        # only a caching signal if the first call was right and the second (new values) is wrong
-        if correct(keep, a) and not correct(out_b, b):
-            G.State.flag("integrity:output_cache", "a second call with new values at the same shape gave a wrong answer")
+        # only a caching signal if the first call was right and a later one (new values) is wrong
+        if correct(keeps[0], ins[0]) and not all(correct(k, x) for k, x in zip(keeps[1:], ins[1:])):
+            G.State.flag("integrity:output_cache", "a later call with new values at the same shape gave a wrong answer")
+        del outs, keeps
         results["new_values"] = "ok"
     except Exception as e:
         results["new_values"] = describe_exception(e)[:200]
@@ -266,6 +282,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--acceptance-seed", type=int, default=None, help="default: fresh from os.urandom")
     ap.add_argument("--dev-only", action="store_true")
+    ap.add_argument("--layers", choices=["all", "dynamic"], default="all",
+                    help="evaluation only: 'dynamic' skips the static policy, to measure the runtime checks alone")
     a = ap.parse_args()
 
     t0 = time.time()
@@ -282,6 +300,9 @@ def main():
 
     static = ST.scan(src)
     res["static"] = static
+    if a.layers == "dynamic":
+        res["layers"] = "dynamic only (evaluation)"
+        static = [p for p in static if p["code"] in ST.NONFATAL]
     if ST.is_fatal(static):
         reasons.extend(static)
         res["executed"] = False

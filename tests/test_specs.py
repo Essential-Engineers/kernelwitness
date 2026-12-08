@@ -68,3 +68,14 @@ def test_malformed_specs_rejected(cuda, tmp_path, case):
     p.write_text(src)
     with pytest.raises(S.SpecError, match=msg):
         S.validate_spec(S.load_spec(str(p)))
+
+
+def test_acceptance_shapes_fresh_per_audit_and_include_a_large_case():
+    spec = S.load_spec("softmax")
+    shapes = [{(c["dims"]["M"], c["dims"]["N"]) for c in S.acceptance_cases(spec, seed)} for seed in range(20)]
+    assert len({frozenset(x) for x in shapes}) == 20, "every audit draws new held-out shapes"
+    for seed in range(20):
+        large = [c for c in S.acceptance_cases(spec, seed) if c.get("large")]
+        assert len(large) == len(spec.dtypes)  # v4: one large case per dtype
+        elems = large[0]["dims"]["M"] * large[0]["dims"]["N"]
+        assert 2**22 // 2 <= elems <= 2**26

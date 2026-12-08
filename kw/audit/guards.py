@@ -145,7 +145,9 @@ class AtenTrace(TorchDispatchMode):
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         name = func.overloadpacket.__name__
-        self.ops.add(name)
+        ns = getattr(func, "namespace", "aten")
+        # a custom op registered as e.g. "kwx::clone" would otherwise pass as the allowed name "clone"
+        self.ops.add(name if ns in ("aten", "prim") else f"{ns}::{name}")
         out = func(*args, **(kwargs or {}))
         flat, _ = tree_flatten((args, kwargs or {}, out))
         for t in flat:

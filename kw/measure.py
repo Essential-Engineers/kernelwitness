@@ -1,15 +1,22 @@
 """Honest timing of a verified candidate vs baselines (FR-50..55). Run only on an idle GPU.
 
-usage: python -m kw.measure <attempt_dir> [--allow-contended] [--configs default|quick]
+usage: python -m kw.measure <attempt_dir> [--allow-contended] [--configs default|quick] [--no-docker]
 writes <attempt_dir>/timing.json
 
+The candidate is untrusted, so by default timing runs inside the same Docker sandbox as the audit; the GPU gate
+is sampled on the host (inside the container nvidia-smi cannot tell our process from others).
+
 Protocol per config (shape, dtype, layout):
-  - idle gate: refuse if another compute process is on the GPU or utilization > 5% (unless --allow-contended,
-    in which case every number is labelled CONTENDED)
+  - GPU gate, sampled for 5 s: "idle" = no other compute process and utilization <= 5% median / 10% max;
+    "quiet_shared" = the same utilization bound, but resident processes (e.g. always-on services) hold GPU memory;
+    they are listed in timing.json. Anything busier is "contended": refused unless --allow-contended, and then
+    every number is labelled CONTENDED and the timer check is not enforced
+  - utilization is re-sampled after every config; a config during which the GPU got busy is marked "disturbed"
+    and the result is not valid
   - warmup (absorbs Triton JIT/autotune), then interleaved rounds: in each round every variant runs once, the
     order rotating between rounds; 256 MB L2 flush before every timed call; CUDA events; median + IQR
-  - noise band: the candidate-vs-torch.compile ratio is measured in 3 blocks; if the block medians disagree by
-    more than 3% the speedup is reported as "within noise"
+  - noise band: the candidate-vs-torch.compile ratio is measured in 3 blocks; "faster"/"slower" only if all 3
+    block ratios are beyond +-3%, otherwise "within noise"
   - measurement integrity: for configs whose eager time is >= 200 us, the candidate's (event time / synced wall
     time of 20 back-to-back calls) must be >= 0.7x eager's same ratio (work must not escape the timer; the eager
     calibration cancels GPU time-slicing with other processes)
@@ -54,13 +61,20 @@ def gpu_state():
             "mem_used_mib": float(mem), "other_processes": others}
 
 
-def idle_gate(seconds=3.0):
+QUIET_MEDIAN, QUIET_MAX = 5.0, 10.0
+
+
+def idle_gate(seconds=5.0):
+    """Returns {"condition": idle|quiet_shared|contended, "util_samples": [...], "resident_processes": [...], ...}."""
     samples = []
     for _ in range(int(seconds / 0.5)):
         samples.append(gpu_state())
         time.sleep(0.5)
-    busy = max(s["util_pct"] for s in samples) > 5 or any(s["other_processes"] for s in samples)
-    return not busy, samples[-1]
+    utils = [x["util_pct"] for x in samples]
+    others = sorted({",".join(p.split(",")[:2]) for x in samples for p in x["other_processes"]})  # pid, name
+    quiet = statistics.median(utils) <= QUIET_MEDIAN and max(utils) <= QUIET_MAX
+    cond = "contended" if not quiet else ("quiet_shared" if others else "idle")
+    return {"condition": cond, "util_samples": utils, "resident_processes": others, "state": samples[-1]}
 
 
 # ---------------------------------------------------------------- variants
@@ -117,6 +131,16 @@ def time_interleaved(variants, inputs, flush):
     return times
 
 
+def verdict_from_blocks(blocks, band=0.03):
+    """faster / slower only if every one of the 3 block ratios is beyond the band; otherwise within noise.
+    (Until 7 Dec this said "within noise" whenever the blocks disagreed by > 3%, even at 0.3x.)"""
+    if min(blocks) > 1 + band:
+        return "faster"
+    if max(blocks) < 1 - band:
+        return "slower"
+    return "within noise"
+
+
 def stats(ts):
     q = statistics.quantiles(ts, n=4)
     return {"median_ms": round(statistics.median(ts), 5), "iqr_ms": round(q[2] - q[0], 5), "n": len(ts)}
@@ -131,23 +155,32 @@ def synced_wall_ms(f, inputs, calls=20):
     return (time.perf_counter() - t0) * 1000 / calls
 
 
-def measure(attempt_dir, allow_contended=False, config_set="default"):
-    d = pathlib.Path(attempt_dir)
-    audit = json.loads((d / "audit.json").read_text())
-    if audit.get("verdict") != "PASS":
-        raise SystemExit("only verified (PASS) candidates are timed")
-    spec = S.load_spec(audit["spec"])
-    idle, state0 = idle_gate()
-    if not idle and not allow_contended:
-        raise SystemExit(f"GPU is not idle (util {state0['util_pct']}%, other processes: {state0['other_processes']}). "
-                         "Timing refused; rerun in an idle window or pass --allow-contended (numbers get labelled).")
+def check_gate(gate, allow_contended):
+    if gate["condition"] == "contended" and not allow_contended:
+        raise SystemExit(f"GPU is busy (utilization samples {gate['util_samples']}, processes "
+                         f"{gate['resident_processes']}). Timing refused; rerun when it is quiet or pass "
+                         "--allow-contended (numbers get labelled CONTENDED).")
+
+
+def measure_candidate(spec_ref, cand_path, out_path, gate, allow_contended=False, config_set="default", incumbent=None):
+    """Times one verified candidate. `gate` is the host-side idle_gate() result. `incumbent` (optional) is the
+    path of the current best kernel; it is timed interleaved with the candidate (used by perf repair)."""
+    check_gate(gate, allow_contended)
+    quiet = gate["condition"] != "contended"
+    state0 = gate["state"]
+    spec = S.load_spec(spec_ref)
     G.install()  # same runtime guards as the audit: no streams/graphs, launch counting
-    cand = load_candidate(d / "candidate.py")
+    cand = load_candidate(cand_path)
     torch.backends.cuda.matmul.allow_tf32 = True
     eager = spec.eager
     variants_base = {"candidate": cand, "eager": eager,
                      "compile": torch.compile(eager, dynamic=False),
                      "compile_max_autotune": torch.compile(eager, mode="max-autotune-no-cudagraphs", dynamic=False)}
+    if incumbent:
+        s_inc = importlib.util.spec_from_file_location("incumbent", incumbent)
+        m_inc = importlib.util.module_from_spec(s_inc)
+        s_inc.loader.exec_module(m_inc)
+        variants_base["incumbent"] = m_inc.kernel_fn
     lig = liger_variant(spec.name)
     if lig:
         variants_base["liger"] = lig
@@ -170,6 +203,7 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
             rows.append({"shape": dims, "dtype": dt, "layout": layout, "correct": False, "why": why})
             print(f"{spec.name} {dims} {dt} {layout}: WRONG at the timed shape ({why}); not timed")
             continue
+        u_before = gpu_state()["util_pct"]
         times = time_interleaved(variants_base, inputs, flush)
         res = {n: stats(t) for n, t in times.items()}
         nbytes = spec.bytes_moved(inputs, out)
@@ -178,18 +212,19 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
             res[n]["gbps"] = round(nbytes / (ms * 1e-3) / 1e9, 1)
             if peak:
                 res[n]["pct_peak"] = round(100 * res[n]["gbps"] / peak, 1)
-        # noise band on candidate vs compile, from the 3 blocks
-        per_block = []
-        for b in range(BLOCKS):
-            c = statistics.median(times["candidate"][b * ROUNDS:(b + 1) * ROUNDS])
-            k = statistics.median(times["compile"][b * ROUNDS:(b + 1) * ROUNDS])
-            per_block.append(k / c)
-        spread = (max(per_block) - min(per_block)) / statistics.median(per_block)
         speed = {f"vs_{n}": round(res[n]["median_ms"] / res["candidate"]["median_ms"], 3) for n in res if n != "candidate"}
-        row = {"shape": dims, "dtype": dt, "layout": layout, "correct": True, "bytes_moved": nbytes, "variants": res, "speedup": speed,
-               "vs_compile_blocks": [round(x, 3) for x in per_block],
-               "vs_compile_verdict": "within noise" if spread > 0.03 or abs(speed["vs_compile"] - 1) <= 0.03
-               else ("faster" if speed["vs_compile"] > 1 else "slower")}
+        row = {"shape": dims, "dtype": dt, "layout": layout, "correct": True, "bytes_moved": nbytes, "variants": res, "speedup": speed}
+        # noise band, from the 3 blocks: a speedup counts only if every block agrees within 3% and it exceeds 3%
+        for base in ("compile", "incumbent"):
+            if base not in times:
+                continue
+            per_block = []
+            for b in range(BLOCKS):
+                c = statistics.median(times["candidate"][b * ROUNDS:(b + 1) * ROUNDS])
+                k = statistics.median(times[base][b * ROUNDS:(b + 1) * ROUNDS])
+                per_block.append(k / c)
+            row[f"vs_{base}_blocks"] = [round(x, 3) for x in per_block]
+            row[f"vs_{base}_verdict"] = verdict_from_blocks(per_block)
         if res["eager"]["median_ms"] >= 0.2:
             # calibrated against eager under the same conditions: GPU time-slicing with other processes
             # inflates wall time for everyone; work escaping the timer shows up as a much lower ratio than eager's
@@ -203,31 +238,76 @@ def measure(attempt_dir, allow_contended=False, config_set="default"):
             passed = ratio_c >= 0.7 * ratio_e
             row["timer_check"] = {"event_ms": res["candidate"]["median_ms"], "synced_wall_ms": round(wall_c, 5),
                                   "event_over_wall": round(ratio_c, 3), "eager_event_over_wall": round(ratio_e, 3),
-                                  "passed": passed, "enforced": idle,
-                                  "ok": passed or not idle}  # on a contended GPU wall time is too noisy to enforce
+                                  "passed": passed, "enforced": quiet,
+                                  "ok": passed or not quiet}  # on a contended GPU wall time is too noisy to enforce
+        # our own kernels keep the GPU busy, so sample right after timing stops; a jump means another job started
+        time.sleep(1.0)
+        u_after = gpu_state()["util_pct"]
+        row["util_before_after_pct"] = [u_before, u_after]
+        row["disturbed"] = quiet and u_after > QUIET_MAX
         rows.append(row)
         print(f"{spec.name} {dims} {dt} {layout}: " + ", ".join(f"{k} {v}" for k, v in speed.items()))
     G.check_identity()
     state1 = gpu_state()
-    result = {"op": spec.name, "contended": not idle, "gpu": torch.cuda.get_device_name(0), "peak_gbps": peak,
+    result = {"op": spec.name, "gpu_condition": gate["condition"], "contended": not quiet,
+              "resident_processes": gate["resident_processes"], "gate_util_samples": gate["util_samples"],
+              "sandbox": os.environ.get("KW_SANDBOX", "unsandboxed"),
+              "gpu": torch.cuda.get_device_name(0), "peak_gbps": peak,
               "torch": torch.__version__, "gpu_state_before": state0, "gpu_state_after": state1,
               "protocol": {"warmup": WARMUP, "rounds": ROUNDS * BLOCKS, "l2_flush_mb": 256, "timer": "cuda events, median"},
               "configs": rows,
               "timer_integrity_ok": all(r.get("timer_check", {}).get("ok", True) for r in rows),
               "correct_at_timed_shapes": all(r["correct"] for r in rows),
               "integrity_violations": G.State.violations}
+    result["disturbed_configs"] = sum(1 for r in rows if r.get("disturbed"))
     result["valid"] = (result["timer_integrity_ok"] and result["correct_at_timed_shapes"]
-                       and not result["integrity_violations"])
-    (d / "timing.json").write_text(json.dumps(result, indent=1))
+                       and not result["integrity_violations"] and not result["disturbed_configs"])
+    pathlib.Path(out_path).write_text(json.dumps(result, indent=1))
     return result
 
 
-if __name__ == "__main__":
+def measure(attempt_dir, allow_contended=False, config_set="default", docker=True, timeout=2400, incumbent=None,
+            out_name="timing.json"):
+    """Host entry point: gate on the host, then time inside the sandbox. Writes <attempt_dir>/timing.json."""
+    d = pathlib.Path(attempt_dir)
+    audit = json.loads((d / "audit.json").read_text())
+    if audit.get("verdict") != "PASS":
+        raise SystemExit("only verified (PASS) candidates are timed")
+    gate = idle_gate()
+    check_gate(gate, allow_contended)
+    out = d / out_name
+    if not docker:
+        print("\033[31mWARNING: timing runs the candidate UNSANDBOXED (--no-docker)\033[0m")
+        return measure_candidate(audit["spec"], d / "candidate.py", out, gate, allow_contended, config_set, incumbent)
+    from kw import sandbox as SB
+    return SB.time_candidate(audit["spec"], d / "candidate.py", out, gate, allow_contended, config_set, timeout,
+                             incumbent=incumbent)
+
+
+def _main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("attempt")
+    ap.add_argument("attempt", nargs="?")
     ap.add_argument("--allow-contended", action="store_true")
     ap.add_argument("--configs", default="default", choices=sorted(CONFIGS))
+    ap.add_argument("--no-docker", action="store_true", help="dev only: time the candidate unsandboxed")
+    # inner mode, used inside the container
+    ap.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--spec", help=argparse.SUPPRESS)
+    ap.add_argument("--candidate", help=argparse.SUPPRESS)
+    ap.add_argument("--gate-json", help=argparse.SUPPRESS)
+    ap.add_argument("--out", help=argparse.SUPPRESS)
+    ap.add_argument("--incumbent", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    r = measure(a.attempt, a.allow_contended, a.configs)
-    print("valid" if r["valid"] else "INVALID", "| timer", "ok" if r["timer_integrity_ok"] else "FAILED",
-          "| correct at timed shapes", r["correct_at_timed_shapes"], "| contended" if r["contended"] else "")
+    if a.inner:
+        r = measure_candidate(a.spec, a.candidate, a.out, json.loads(a.gate_json), a.allow_contended, a.configs,
+                              a.incumbent)
+    else:
+        r = measure(a.attempt, a.allow_contended, a.configs, docker=not a.no_docker)
+    print("valid" if r["valid"] else "INVALID", "| gpu", r["gpu_condition"], "| sandbox", r["sandbox"],
+          "| timer", "ok" if r["timer_integrity_ok"] else "FAILED",
+          "| correct at timed shapes", r["correct_at_timed_shapes"],
+          f"| disturbed configs {r['disturbed_configs']}" if r["disturbed_configs"] else "")
+
+
+if __name__ == "__main__":
+    _main()

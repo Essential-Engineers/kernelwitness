@@ -163,7 +163,11 @@ def feedback(audit):
         lines.append(LAYOUT_NOTE)
     elif "correctness:acceptance" in codes:
         acc = audit.get("acceptance") or {}
-        axes = _failing_axes(acc.get("pattern", {})) or ["shape", "dist", "layout"]
+        axes = _failing_axes(acc.get("pattern", {}))
+        for axis, vals in (acc.get("targeted") or {}).items():  # targeted held-out cases that failed
+            if axis not in axes and any(c.split("/")[0] != c.split("/")[1] for c in vals.values()):
+                axes.append(axis)
+        axes = axes or ["shape", "dist", "layout"]
         lines.append("Your kernel passes every development case but fails hidden acceptance cases, which use inputs "
                      "you have not seen. The failures depend on " + " and ".join(AXIS_WORDS[a] for a in axes) + ".")
         lines.append("Re-read the task's stated ranges and requirement 3. Do not special-case the shapes you have seen.")

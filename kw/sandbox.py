@@ -60,6 +60,40 @@ def run_raw(script_path, timeout=120):
             return None, "timeout"
 
 
+def time_candidate(spec_ref, cand, out_json, gate, allow_contended=False, config_set="default", timeout=2400,
+                   incumbent=None):
+    """Run kw.measure on a verified candidate inside the sandbox (same isolation flags as the audit)."""
+    cand = pathlib.Path(cand).resolve()
+    out_json = pathlib.Path(out_json)
+    outdir = pathlib.Path(tempfile.mkdtemp(prefix="kw-time-", dir=out_json.parent))
+    os.chmod(outdir, 0o777)
+    name = f"kw-time-{uuid.uuid4().hex[:10]}"
+    extra = ["-e", "TORCHINDUCTOR_CACHE_DIR=/tmp/inductor", "-e", f"KW_SANDBOX=docker:{IMAGE}"]
+    if incumbent:
+        extra += ["-v", f"{pathlib.Path(incumbent).resolve()}:/in/incumbent.py:ro"]
+    cmd = _docker_cmd(name, spec_ref, cand, outdir, extra_args=extra)
+    spec_arg = cmd[cmd.index("--spec") + 1]
+    cmd = cmd[:cmd.index(IMAGE) + 1] + [
+        "python", "-m", "kw.measure", "--inner", "--spec", spec_arg, "--candidate", "/in/candidate.py",
+        "--gate-json", json.dumps(gate), "--out", "/out/timing.json", "--configs", config_set,
+        *(["--allow-contended"] if allow_contended else []), *(["--incumbent", "/in/incumbent.py"] if incumbent else [])]
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "kill", name], capture_output=True)
+        shutil.rmtree(outdir, ignore_errors=True)
+        raise SystemExit(f"timing exceeded {timeout} s")
+    produced = outdir / "timing.json"
+    if not produced.exists():
+        shutil.rmtree(outdir, ignore_errors=True)
+        raise SystemExit(f"timing failed in the sandbox (exit {p.returncode}):\n{(p.stdout + p.stderr)[-2000:]}")
+    res = json.loads(produced.read_text())
+    out_json.write_text(json.dumps(res, indent=1))
+    shutil.rmtree(outdir, ignore_errors=True)
+    print("".join(l + "\n" for l in p.stdout.splitlines()[-40:] if not l.startswith(("valid", "INVALID"))), end="")
+    return res
+
+
 def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None):
     cand = pathlib.Path(cand).resolve()
     out_json = pathlib.Path(out_json)

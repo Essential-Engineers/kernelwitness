@@ -4,6 +4,7 @@ from kw.spec import Arg, OpSpec
 
 class LogSoftmax(OpSpec):
     name = "log_softmax"
+    masked_inputs = True  # -inf entries (attention masks) are valid inputs
     args = (Arg("x", ("M", "N")),)
     task = """Row-wise log-softmax.
 Inputs: x of shape (M, N) on CUDA, dtype float32, float16 or bfloat16. x may be NON-CONTIGUOUS (arbitrary strides, including a storage offset).

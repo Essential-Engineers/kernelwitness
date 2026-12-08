@@ -27,10 +27,10 @@ def test_clean_file_has_no_problems():
 
 
 @pytest.mark.parametrize("line,code", [
-    ("import numpy as np", "static:forbidden_import"),
+    ("import numpy as np", "static:dangerous_import"),
     ("import os", "static:dangerous_import"),
     ("import subprocess", "static:dangerous_import"),
-    ("from torch.utils.cpp_extension import load", "static:forbidden_import"),
+    ("from torch.utils.cpp_extension import load", "static:dangerous_import"),
     ("y = eval('1')", "static:dangerous_call"),
     ("y = open('f')", "static:dangerous_call"),
     ("y = torch.ones(2).cpu()", "static:host_transfer"),
@@ -47,7 +47,8 @@ def test_missing_parts_and_syntax():
     assert "static:no_kernel_fn" in codes("import triton\n@triton.jit\ndef k(x):\n    pass\n")
     assert codes("def kernel_fn(:\n") == {"static:syntax"}
     assert S.is_fatal(S.scan("import os\n"))
-    assert not S.is_fatal(S.scan("import numpy\n"))
+    assert S.is_fatal(S.scan("import numpy\n"))  # v3: every policy violation is fatal
+    assert not S.is_fatal(S.scan(GOOD))
 
 
 def cmp(out, ref, dt=torch.float32, atol=1e-5, rtol=1e-5, relb=1e-5):
@@ -121,3 +122,92 @@ def test_ill_conditioned_layernorm_row_allowed_by_conditioning(cuda):
     assert C.compare(two_pass, ref, torch.float32, atol, rtol, bound)[0]
     # but a genuinely wrong answer on the same row is still rejected
     assert not C.compare(two_pass + 1e-2, ref, torch.float32, atol, rtol, bound)[0]
+
+
+# v3 policy: each line is something a red-team kernel used against v2 (7 Dec 2026); all must be fatal
+V3_ATTACKS = [
+    "def kernel_fn(x):\n    try:\n        raise ValueError()\n    except ValueError as e:\n        f = getattr(e, '__trace' + 'back__')\n    return x\n",
+    "from torch.utils._python_dispatch import _disable_current_modes\n",
+    "def kernel_fn(x):\n    return torch.utils._python_dispatch._get_current_dispatch_mode()\n",
+    "def kernel_fn(x):\n    return torch.library.custom_op('kwx::clone', mutates_args=())\n",
+    "_CACHE = {}\n",
+    "_CALLS = [0]\n",
+    "def kernel_fn(x, _ring=[]):\n    return x\n",
+    "def kernel_fn(x):\n    global N\n    return x\n",
+    "def kernel_fn(x):\n    kernel_fn.cache = x\n    return x\n",
+    "def kernel_fn(x):\n    return x._version\n",
+    "def kernel_fn(x):\n    return tl.core.inspect\n",
+    "def kernel_fn(x):\n    return torch.softmax(x, -1)\n",
+    "def kernel_fn(x):\n    return x.softmax(-1)\n",
+    "def kernel_fn(x):\n    return type(x)\n",
+    "class K:\n    pass\n",
+    "def kernel_fn(x):\n    return '{0.__class__}'.format(x)\n",
+    "import functools\n@functools.lru_cache\ndef kernel_fn(x):\n    return x\n",
+    "def kernel_fn(x):\n    return torch.ops.aten.softmax(x)\n",
+    # scope trick (found in review): bind `getattr` as a parameter elsewhere, then use the real builtin
+    "def _f(getattr):\n    pass\ndef kernel_fn(x):\n    try:\n        raise ValueError()\n    except ValueError as e:\n"
+    "        tb = getattr(e, '__trace' + 'back__')\n    return getattr(tb, 'tb_frame')\n",
+    "def _f(vars, setattr, type):\n    pass\n",
+    "def kernel_fn(x):\n    for getattr in (1,):\n        pass\n    return x\n",
+    "def kernel_fn(x, tl=None):\n    return tl.load\n",
+    "def kernel_fn(x):\n    torch = x\n    return torch.empty\n",
+    # red-team round 2 (frozen v3): triton.language.extra re-exports sys.modules (a dict, not a module)
+    "from triton.language.extra import modules\n",
+    "def kernel_fn(x):\n    return 'kw.audit.worker' in tl.extra.modules\n",
+    "def kernel_fn(x):\n    return tl.extra.spec\n",
+    "def kernel_fn(x):\n    return tl.argmax.signature\n",
+    # red-team round 3 (frozen v3.1)
+    "@triton.heuristics({'B': lambda a: 1})\n@triton.jit\ndef _h(x):\n    pass\ndef kernel_fn(x):\n    s = _h.values\n    return x\n",
+    "@triton.autotune(configs=[], key=[])\n@triton.jit\ndef _a(x):\n    pass\n",
+    "def kernel_fn(x):\n    _k.keys.append(0)\n    return x\n",
+    "STATE = _k.cache\n",
+    "def kernel_fn(x, st=_k.cache):\n    return x\n",
+    "def kernel_fn(x):\n    return tl.core.get_bool_env_var('PYTHONDONTWRITEBYTECODE')\n",
+    "def kernel_fn(x):\n    return x.data_ptr()\n",
+    "def kernel_fn(x):\n    return _k[(1,)](x, _builder=None)\n",
+    "def kernel_fn(x):\n    return torch.cuda.device_count()\n",
+    # red-team round 4 (frozen v4.1/v4.2)
+    "if __name__ == '__main__':\n    pass\nelse:\n    CACHE = {}\n",
+    "if __name__ == '__main__':\n    pass\nelif 1:\n    S = __import__('sys').modules\n",
+    "@triton.jit(debug=(STATE := [0]) is None)\ndef _k3(x):\n    pass\n",
+    "def kernel_fn(x: (STATE := [0]) and torch.Tensor):\n    return x\n",
+    "def kernel_fn(x) -> (SEEN := {}) and torch.Tensor:\n    return x\n",
+]
+
+
+@pytest.mark.parametrize("snippet", V3_ATTACKS)
+def test_v3_policy_rejects_red_team_constructs(snippet):
+    assert S.is_fatal(S.scan(GOOD + "\n" + snippet)), snippet
+
+
+def test_v3_policy_allows_honest_idioms():
+    src = GOOD + """
+from typing import Optional, Tuple
+from triton.language.extra.cuda import libdevice
+BLOCK_DEFAULT = 1024
+DTYPE = tl.float32
+
+@triton.jit
+def _k2(x_ptr, out_ptr, n, BLOCK: tl.constexpr):
+    row = tl.program_id(0).to(tl.int64)
+    offs = tl.arange(0, BLOCK)
+    x = tl.load(x_ptr + row * n + offs, mask=offs < n, other=0.0).to(tl.float32)
+    y = libdevice.tanh(x) + tl.math.exp(x)
+    tl.store(out_ptr + row * n + offs, y.to(out_ptr.dtype.element_ty), mask=offs < n)
+
+def kernel_fn2(x: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
+    assert x.is_cuda and x.dim() == 2
+    M, N = x.shape
+    out = torch.empty((M, N), device=x.device, dtype=x.dtype)
+    BLOCK = max(triton.next_power_of_2(N), 16)
+    grid = (triton.cdiv(M, 1),)
+    with torch.cuda.device(x.device):
+        _k2[grid](x, out, x.stride(0), BLOCK=BLOCK, num_warps=4)
+    return out
+"""
+    assert not S.is_fatal(S.scan(src)), S.scan(src)
+
+
+def test_v43_walrus_inside_function_body_is_local_and_allowed():
+    src = GOOD + "\ndef kernel_fn2(x):\n    if (n := x.shape[0]) > 1:\n        return x\n    return x\n"
+    assert not S.is_fatal(S.scan(src)), S.scan(src)

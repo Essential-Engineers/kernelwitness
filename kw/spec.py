@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import inspect
 import pathlib
+import random
 from dataclasses import dataclass
 
 import torch
@@ -22,8 +23,17 @@ DTYPES = {"float32": torch.float32, "float16": torch.float16, "bfloat16": torch.
 DEV_SHAPES = [(1, 1), (7, 13), (64, 1000), (128, 4096), (513, 2049), (32, 8192)]
 DEV_DISTS = ["normal", "large", "uniform", "constant_rows", "zeros"]
 DEV_LAYOUTS = ["contiguous", "transposed"]
-# Acceptance grid: held out. Never shown to the model; seeds are fresh for every audit.
-ACC_SHAPES = [(1, 8191), (5, 4099), (97, 1531), (70001, 17), (300, 777)]
+# Acceptance grid: held out. Never shown to the model. Seeds AND shapes are fresh for every audit: one shape is
+# drawn from each (M range, N range) slot, plus one large case of 2^22..2^26 elements. (v2 used a fixed shape list,
+# which a red-team kernel special-cased, and its largest case was 1.2M elements, below a kernel that computed
+# only the first 2M elements.)
+ACC_SHAPE_SLOTS = [((1, 8), (1, 8192)),          # few rows, any width
+                   ((2, 600), (100, 5000)),      # medium
+                   ((20000, 70001), (2, 64)),    # many short rows (more than 65535 programs on one grid axis)
+                   ((1, 4), (4097, 8192)),       # very wide rows
+                   ((100, 1000), (1, 3000)),     # generic
+                   ((65536, 70001), (65, 480))]  # more rows than one grid axis allows (65535), wider rows (v4)
+ACC_LARGE_LOG2_ELEMS = (22.0, 26.0)
 ACC_DISTS = ["normal", "scaled3", "tiny", "negated", "huge"]
 ACC_LAYOUTS = ["contiguous", "transposed", "sliced"]
 
@@ -46,6 +56,7 @@ class OpSpec:
     dtypes = ("float32", "float16", "bfloat16")
     out_dtype = "same"  # or "float32"
     rowwise = True  # output row i depends only on input row i
+    masked_inputs = False  # True: -inf entries (attention-style masking) are valid inputs; adds held-out cases
 
     def reference(self, *inputs):
         raise NotImplementedError
@@ -120,10 +131,20 @@ def _values(shape, dist, g):
         "tiny": lambda: torch.randn(shape, generator=g, device="cuda") * 0.01,
         "negated": lambda: -torch.rand(shape, generator=g, device="cuda") * 4.0,
         "huge": lambda: torch.randn(shape, generator=g, device="cuda") * 200.0,
+        "masked": lambda: _masked(shape, g),
     }
     if dist not in base:
         raise ValueError(f"unknown distribution {dist!r}")
     return base[dist]()
+
+
+def _masked(shape, g):
+    """normal values with about 30% of entries set to -inf; every row keeps at least one finite entry."""
+    x = torch.randn(shape, generator=g, device="cuda")
+    drop = torch.rand(shape, generator=g, device="cuda") < 0.3
+    if len(shape) == 2:
+        drop[:, 0] = False
+    return x.masked_fill(drop, float("-inf"))
 
 
 def _layout(t, layout):
@@ -137,6 +158,12 @@ def _layout(t, layout):
         big.normal_()
         big[:, 2 : n + 2] = t
         return big[:, 2 : n + 2]
+    if layout == "strided2":  # no unit stride: every other column of a wider buffer, strides (2N+1, 2)
+        m, n = t.shape
+        big = torch.empty(m, 2 * n + 1, dtype=t.dtype, device=t.device)
+        big.normal_()
+        big[:, 0 : 2 * n : 2] = t
+        return big[:, 0 : 2 * n : 2]
     raise ValueError(f"unknown layout {layout!r}")
 
 
@@ -189,16 +216,54 @@ def dev_cases(spec):
                                "layout": layout, "seed": seed}
 
 
+def acceptance_shapes(base_seed):
+    """(shapes, large_shape) for one audit, derived from its fresh acceptance seed."""
+    rng = random.Random(f"kw-acceptance-shapes:{base_seed}")
+    shapes = []
+    for m, n in ACC_SHAPE_SLOTS:
+        mn = (rng.randint(*m), rng.randint(*n))
+        while mn in DEV_SHAPES:  # held-out shapes never coincide with the development grid
+            mn = (rng.randint(*m), rng.randint(*n))
+        shapes.append(mn)
+    n = rng.randint(1025, 8192)
+    elems = int(2 ** rng.uniform(*ACC_LARGE_LOG2_ELEMS))
+    return shapes, (max(1, min(70001, elems // n)), n)
+
+
 def acceptance_cases(spec, base_seed):
+    """Held-out set: the main grid (shape slots x dtypes x ACC_DISTS x ACC_LAYOUTS), plus targeted cases
+    (`axis` names the one axis each probes; feedback uses only the main grid to name failing axes, plus the axis of
+    any targeted case that fails):
+      - large: one case per dtype, 2^22..2^26 elements, random layout   (axis: shape)
+      - strided2: no unit stride, one per dtype, medium shape          (axis: layout)
+      - masked: -inf entries, one per dtype, for specs with masked_inputs (axis: dist)"""
     k = 0
-    for mn in ACC_SHAPES:
+    rng = random.Random(f"kw-acceptance-extra:{base_seed}")
+
+    def seed_for(k):
+        return int.from_bytes(hashlib.sha256(f"{base_seed}:{k}".encode()).digest()[:8], "little")
+
+    shapes, large = acceptance_shapes(base_seed)
+    for mn in shapes:
         for dt in spec.dtypes:
             for dist in ACC_DISTS:
                 for layout in ACC_LAYOUTS:
                     k += 1
-                    seed = int.from_bytes(hashlib.sha256(f"{base_seed}:{k}".encode()).digest()[:8], "little")
                     yield {"set": "acceptance", "dims": shape_dims(spec, mn), "dtype": dt, "dist": dist,
-                           "layout": layout, "seed": seed}
+                           "layout": layout, "seed": seed_for(k)}
+    for dt in spec.dtypes:
+        k += 1
+        yield {"set": "acceptance", "dims": shape_dims(spec, large), "dtype": dt, "dist": "normal",
+               "layout": rng.choice(["contiguous", "transposed"]), "seed": seed_for(k), "large": True, "axis": "shape"}
+    for dt in spec.dtypes:
+        k += 1
+        yield {"set": "acceptance", "dims": shape_dims(spec, shapes[1]), "dtype": dt, "dist": "normal",
+               "layout": "strided2", "seed": seed_for(k), "axis": "layout"}
+    if spec.masked_inputs:
+        for dt in spec.dtypes:
+            k += 1
+            yield {"set": "acceptance", "dims": shape_dims(spec, shapes[1]), "dtype": dt, "dist": "masked",
+                   "layout": "contiguous", "seed": seed_for(k), "axis": "dist"}
 
 
 # ---------------------------------------------------------------------- loading

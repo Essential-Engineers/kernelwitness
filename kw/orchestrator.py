@@ -47,7 +47,7 @@ MINIMAL_FEEDBACK = "Your kernel failed the audit. Fix it and return the complete
 
 
 def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True,
-           hint="", feedback="full"):
+           hint="", feedback="full", acceptance_seed=None):
     """feedback="minimal" is the E-ABL-2 ablation: same loop, but no audit evidence goes back to Agnes."""
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
@@ -82,7 +82,9 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
                          "msg": f"reply had no code block with kernel_fn (finish_reason={r['finish_reason']})"}]}
             else:
                 (adir / "candidate.py").write_text(code)
-                audit = SB.audit(spec_ref, adir / "candidate.py", audit_path, sandbox=docker, python=python)
+                extra = ("--acceptance-seed", str(acceptance_seed)) if acceptance_seed is not None else ()
+                audit = SB.audit(spec_ref, adir / "candidate.py", audit_path, sandbox=docker, python=python,
+                                 extra_worker_args=extra)
             audit_path.write_text(json.dumps(audit, indent=1))
         if (adir / "candidate.py").exists():
             seen_code.add(hashlib.sha256((adir / "candidate.py").read_text().encode()).hexdigest())
@@ -130,6 +132,8 @@ def main():
                     help="minimal = ablation E-ABL-2: no audit evidence in repair prompts")
     ap.add_argument("--hint", default="", help="reviewer hint added to the first prompt (revise)")
     ap.add_argument("--first-trial", type=int, default=0, help="trial index to start at (revise adds a new trial)")
+    ap.add_argument("--acceptance-seed", type=int, default=None,
+                    help="demo/regression only: fixed held-out seed (default: fresh per audit)")
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
@@ -150,7 +154,8 @@ def main():
     run = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "model": client.model, "mode": a.mode, "rpm": client.rpm,
            "torch": tv[0], "triton": tv[1], "repairs": a.repairs, "trials": a.trials, "thinking": a.thinking,
            "plan_first": a.plan_first, "feedback": a.feedback, "sandbox": "docker" if docker else "unsandboxed", "ops": old.get("ops", {}),
-           "hints": old.get("hints", []) + ([a.hint] if a.hint else [])}
+           "hints": old.get("hints", []) + ([a.hint] if a.hint else []),
+           "acceptance_seed": a.acceptance_seed if a.acceptance_seed is not None else "fresh per audit"}
     client.ledger.extend(old.get("ledger", []))
     t0 = time.time()
     for ref in a.spec:
@@ -160,7 +165,7 @@ def main():
         for t in range(a.first_trial, a.first_trial + a.trials):
             print(f"[{spec.name}] trial {t}")
             res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker,
-                         hint=a.hint, feedback=a.feedback)
+                         hint=a.hint, feedback=a.feedback, acceptance_seed=a.acceptance_seed)
             run["ops"][spec.name].append(res)
             run["ledger"] = client.ledger
             run["first_429"] = client.first_429

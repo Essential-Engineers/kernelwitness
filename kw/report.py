@@ -55,7 +55,8 @@ def build(attempt_dir):
         "integrity": [{"check": text, "ok": code not in codes, "code": code} for code, text in INTEGRITY_CHECKS],
         "static": audit.get("static", []),
         "reasons": audit.get("reasons", []),
-        "timing": json.loads((d / "timing.json").read_text()) if (d / "timing.json").exists() else None,
+        "timing": next((json.loads((d / f).read_text()) for f in ("timing_final.json", "timing.json")
+                        if (d / f).exists()), None),
         "environment": {"gpu": audit.get("gpu"), "torch": audit.get("torch"), "sandbox": audit.get("sandbox")},
         "replay": (f"python -m kw.audit.worker --spec {audit.get('spec')} --candidate {cand} --out audit.json "
                    f"--acceptance-seed {audit.get('acceptance_seed')}"),
