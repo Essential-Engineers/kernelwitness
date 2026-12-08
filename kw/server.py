@@ -167,7 +167,7 @@ def run_detail(rid):
     log = (d / "ui.log").read_text()[-6000:] if (d / "ui.log").exists() else ""
     decisions = [json.loads(x) for x in (d / "decisions.jsonl").read_text().splitlines()
                  if x.strip()] if (d / "decisions.jsonl").exists() else []
-    return {"id": rid, "running": is_running(rid), "mode": meta.get("mode"), "model": meta.get("model"),
+    return {"id": rid, "running": is_running(rid), "writable": rid.startswith(UI_PREFIXES), "mode": meta.get("mode"), "model": meta.get("model"),
             "sandbox": meta.get("sandbox"), "acceptance_seed": meta.get("acceptance_seed"),
             "hints": meta.get("hints", []),
             "agnes": {"calls": len(led), "tokens_in": sum(e.get("tokens_in", 0) for e in led),
@@ -217,6 +217,8 @@ def start_run(spec, trials=1, repairs=4, mode="record", recording=None, rid=None
         raise BenchError("No Agnes API key: put AGNES_API_KEY in .env, or replay a recording")
     if hint:
         cmd += ["--hint", hint]
+    if rid:
+        writable(rid)
     d = run_dir(rid) if rid else (RUNS / time.strftime("ui-%Y%m%d-%H%M%S"))
     if is_running(d.name):
         raise BenchError("this run is still going; wait for it to finish", 409)
@@ -238,7 +240,14 @@ def _log_decision(d, attempt, decision, note, extra=None):
     return rec
 
 
+def writable(rid):
+    """Only runs started from the bench (or the demo) take decisions; evaluation runs are evidence, never edited."""
+    if not rid.startswith(UI_PREFIXES):
+        raise BenchError("evaluation runs are read-only: start a new run to approve, reject or revise", 403)
+
+
 def decide(rid, op, trial, attempt, decision, note=""):
+    writable(rid)
     a = attempt_dir(rid, op, trial, attempt)
     d = run_dir(rid)
     note = (note or "").strip()[:2000]
@@ -285,6 +294,9 @@ def make_app():
     def api(fn):
         async def endpoint(request):
             try:
+                if request.method == "POST" and request.headers.get("content-type", "").split(";")[0] != "application/json":
+                    # a cross-site form or text/plain POST could start runs; JSON forces a CORS preflight we never answer
+                    raise BenchError("expected Content-Type: application/json", 415)
                 body = await request.json() if request.method == "POST" else {}
                 if not isinstance(body, dict):
                     raise BenchError("expected a JSON object")

@@ -110,8 +110,10 @@ function RunView({ id }: { id: string }) {
       {det.data && det.data.op === curOp && sel === `${det.data.trial}/${det.data.attempt}` && (
         <>
           <Certificate d={det.data} />
-          <DecisionBar run={id} op={curOp} trial={det.data.trial} attempt={det.data.attempt} verdict={det.data.witness.verdict}
-            decisions={d.decisions} onDecided={run.reload} />
+          {d.writable ? (
+            <DecisionBar run={id} op={curOp} trial={det.data.trial} attempt={det.data.attempt} verdict={det.data.witness.verdict}
+              decisions={d.decisions} onDecided={run.reload} />
+          ) : <p className="readonly">Evaluation run: read-only, because its results are published evidence. Start a new run to approve or revise.</p>}
         </>
       )}
       {d.log && (

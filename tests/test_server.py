@@ -82,3 +82,16 @@ def test_start_run_validates_input(runs):
 def test_op_list_reads_specs_without_torch():
     names = {o["name"] for o in SV.list_ops()}
     assert {"swiglu", "softmax", "rope"} <= names and len(names) == 15
+
+
+def test_evaluation_runs_are_read_only(runs):
+    d = runs / "egen-9" / "swiglu" / "t0" / "a1"
+    d.mkdir(parents=True)
+    (d / "audit.json").write_text(json.dumps({"spec": "swiglu", "verdict": "PASS", "reasons": []}))
+    (runs / "egen-9" / "run.json").write_text('{"ops": {}}')
+    for decision in ("approve", "reject", "revise"):
+        with pytest.raises(SV.BenchError) as e:
+            SV.decide("egen-9", "swiglu", "t0", "a1", decision, "note")
+        assert e.value.status == 403
+    assert (runs / "egen-9" / "run.json").read_text() == '{"ops": {}}'
+    assert not (runs / "egen-9" / "decisions.jsonl").exists() and not (runs / "egen-9" / "export").exists()

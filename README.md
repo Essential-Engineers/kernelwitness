@@ -98,7 +98,7 @@ A local web app for the whole loop:
 
 `#run=<id>&op=<op>&a=t0/a1` links straight to an attempt.
 
-The server (`kw/server.py`, Starlette) never imports torch and never runs a kernel itself. Runs, audits and exports are the same subprocesses as on the command line, and every candidate still runs in the Docker sandbox. It listens on 127.0.0.1 only, because it has no login and starting a run executes code on the GPU.
+The server (`kw/server.py`, Starlette) never imports torch and never runs a kernel itself. Runs, audits and exports are the same subprocesses as on the command line, and every candidate still runs in the Docker sandbox. It listens on 127.0.0.1 only, because it has no login and starting a run executes code on the GPU; it accepts only `application/json` POSTs, so a web page in the same browser cannot start runs. Evaluation runs (`egen-*`, `abl-*`, ...) are read-only in the bench: they are the evidence behind the results below.
 
 The frontend is React + React Aria Components in `web/`. The built files are committed in `kw/ui_dist/`, so running the bench needs no Node; `make ui-build` rebuilds them.
 

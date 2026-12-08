@@ -12,7 +12,7 @@ export interface AttemptRow {
 }
 export interface Decision { time: string; attempt: string; decision: "approve" | "reject" | "revise"; note: string; export?: string[]; new_trial?: string }
 export interface RunDetail {
-  id: string; running: boolean; mode: string | null; model: string | null; sandbox: string | null;
+  id: string; running: boolean; writable: boolean; mode: string | null; model: string | null; sandbox: string | null;
   acceptance_seed: number | string | null; hints: string[];
   agnes: { calls: number; tokens_in: number; tokens_out: number; retries: number; cost_usd_list_price: number };
   attempts: Record<string, Record<string, AttemptRow[]>>;
