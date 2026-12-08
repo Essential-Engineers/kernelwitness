@@ -57,7 +57,8 @@ Needs an NVIDIA GPU (developed on an RTX 6000 Ada, sm_89), Linux, Python 3.12 an
 
 ```bash
 make setup                 # .venv with torch 2.6.0+cu124, triton 3.2.0, liger-kernel 0.8.6
-cp .env.example .env       # add your Agnes API key; .env is git-ignored
+docker build -t kernelwitness-sandbox:0.1 docker   # the sandbox every candidate kernel runs in
+cp .env.example .env       # add your Agnes API key; .env is git-ignored (optional: replay works without it)
 make test-fast             # unit tests, no GPU or network
 make corpus                # verifier regression on the labelled corpus (GPU)
 ```
@@ -75,6 +76,42 @@ make demo                  # no API key needed: replays a recorded Agnes session
 # audit any kernel file directly
 .venv/bin/python -m kw.audit.worker --spec softmax --candidate corpus/softmax/good_reference.py --out audit.json
 ```
+
+## Review bench
+
+```bash
+make ui                    # http://127.0.0.1:8765
+```
+
+![The review bench showing a failed attempt](docs/bench.png)
+
+A local web app for the whole loop:
+- **Start a run:** pick an op, then ask Agnes live (recorded) or replay a recording. The shipped SwiGLU demo replays with no API key.
+- **Watch the attempts:** they appear as the audits finish.
+- **Read the evidence:** every square in the evidence panel is one test case Agnes's kernel was run on, grouped by shape, data type, values or memory layout. The panel shows held-out cases (fresh for each audit), the integrity checks, speed against eager, `torch.compile` and Liger, and how a naive check, a KernelBench-style check and a KernelBench-Verified-style check would have judged the same kernel.
+- **Decide:**
+  - Approve and export: only for a verified kernel. Writes a `torch.library.custom_op` module plus its witness, ready to download.
+  - Send back to Agnes: your note goes into a new trial's prompt.
+  - Reject.
+
+  Every decision is appended to `runs/<id>/decisions.jsonl`.
+
+`#run=<id>&op=<op>&a=t0/a1` links straight to an attempt.
+
+The server (`kw/server.py`, Starlette) never imports torch and never runs a kernel itself. Runs, audits and exports are the same subprocesses as on the command line, and every candidate still runs in the Docker sandbox. It listens on 127.0.0.1 only, because it has no login and starting a run executes code on the GPU.
+
+The frontend is React + React Aria Components in `web/`. The built files are committed in `kw/ui_dist/`, so running the bench needs no Node; `make ui-build` rebuilds them.
+
+## How KernelWitness ships
+
+KernelWitness is a local tool, not a hosted service. It runs LLM-written code on the user's own GPU, and that GPU is also the hardware the kernels are tuned and timed for. Hosting it would mean running untrusted code on a shared GPU and timing kernels on hardware the user does not own.
+
+| Piece | How it ships |
+|---|---|
+| Python package `kw` (audit, loop, perf repair, bench server, built UI) | This repository: `make setup`, or `pip install -e .` into an environment that already has the pinned torch/triton (`pyproject.toml`, command `kernelwitness-bench`) |
+| Sandbox image | `docker build -t kernelwitness-sandbox:0.1 docker` (same torch/triton pins; no network inside) |
+| Agnes access | `AGNES_API_KEY` in `.env`; without it, replay mode still runs the full audit on recorded sessions |
+| A verified kernel | Approve and export in the bench gives a single `.py` file (the kernel plus a `torch.library.custom_op` registration) and its `witness.json`. The user's model imports the file; it does not depend on KernelWitness at run time. |
 
 ## Ops
 

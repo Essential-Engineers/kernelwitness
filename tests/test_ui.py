@@ -1,33 +1,31 @@
-"""T-UI-1 / T-UI-4: the app loads with and without runs, and shows a run's attempts without exceptions."""
+"""T-UI-1 / T-UI-4: the bench API lists runs with and without data, and renders a run and an attempt without errors."""
 import json
-import pathlib
-import shutil
 
-import pytest
-from streamlit.testing.v1 import AppTest
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP = str(ROOT / "ui" / "app.py")
+from kw import server as SV
 
 
-@pytest.fixture
-def fake_run(tmp_path, monkeypatch):
-    runs = ROOT / "runs"
-    rd = runs / "zz-uitest"
-    shutil.rmtree(rd, ignore_errors=True)
+def test_empty_bench(tmp_path, monkeypatch):
+    monkeypatch.setattr(SV, "RUNS", tmp_path / "missing")
+    assert SV.list_runs() == [] and SV.list_runs(True) == []
+
+
+def test_bench_renders_a_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(SV, "RUNS", tmp_path)
+    rd = tmp_path / "ui-test"
     a = rd / "softmax" / "t0" / "a0"
     a.mkdir(parents=True)
-    (rd / "run.json").write_text(json.dumps({"model": "agnes-3.0-flash", "sandbox": "docker", "ops": {"softmax": [{}]},
+    (rd / "run.json").write_text(json.dumps({"model": "agnes-3.0-flash", "sandbox": "docker", "mode": "replay",
+                                             "ops": {"softmax": [{"trial": 0, "status": "budget_exhausted"}]},
                                              "ledger": [{"tag": "softmax/t0/a0", "tokens_in": 1, "tokens_out": 2,
                                                          "cost_usd_list_price": 0, "retries": []}]}))
-    (a / "audit.json").write_text(json.dumps({"verdict": "FAIL", "dev": {"passed": 1, "total": 2},
+    (a / "audit.json").write_text(json.dumps({"spec": "softmax", "verdict": "FAIL", "dev": {"passed": 1, "total": 2},
                                               "reasons": [{"code": "correctness:dev", "msg": "1/2"}]}))
     (a / "candidate.py").write_text("def kernel_fn(x):\n    return x\n")
-    yield rd
-    shutil.rmtree(rd, ignore_errors=True)
-
-
-def test_app_renders_a_run(fake_run):
-    at = AppTest.from_file(APP, default_timeout=30).run()
-    assert not at.exception
-    assert any("correctness:dev" in m.value for m in at.markdown)
+    runs = SV.list_runs()
+    assert [r["id"] for r in runs] == ["ui-test"] and runs[0]["trials"] == 1
+    d = SV.run_detail("ui-test")
+    assert d["attempts"]["softmax"]["t0"][0]["codes"] == ["correctness:dev"]
+    assert d["agnes"]["calls"] == 1
+    att = SV.attempt_detail("ui-test", "softmax", "t0", "a0")
+    assert att["witness"]["verdict"] == "FAIL" and att["source"].startswith("def kernel_fn")
+    assert any(r["code"] == "correctness:dev" for r in att["witness"]["reasons"])

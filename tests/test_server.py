@@ -1,0 +1,84 @@
+"""Review-bench server logic (no GPU, no HTTP, no subprocess runs)."""
+import json
+
+import pytest
+
+from kw import server as SV
+
+
+@pytest.fixture
+def runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(SV, "RUNS", tmp_path)
+    for k, verdict in (("a0", "FAIL"), ("a1", "PASS")):
+        d = tmp_path / "ui-x" / "swiglu" / "t0" / k
+        d.mkdir(parents=True)
+        (d / "audit.json").write_text(json.dumps({"spec": "swiglu", "verdict": verdict, "reasons": []}))
+        (d / "candidate.py").write_text("def kernel_fn(x):\n    return x\n")
+    (tmp_path / "secret.txt").write_text("x")
+    return tmp_path
+
+
+@pytest.mark.parametrize("args", [("..", "swiglu", "t0", "a0"), ("ui-x", "..", "t0", "a0"), ("ui-x", "swiglu", "t0/../..", "a0"),
+                                  ("ui-x", "swiglu", "t0", "a0/../../.."), ("/etc", "swiglu", "t0", "a0"), ("ui-x", "swiglu", "t9", "a0")])
+def test_paths_outside_runs_are_refused(runs, args):
+    with pytest.raises(SV.BenchError) as e:
+        SV.attempt_dir(*args)
+    assert e.value.status == 404
+
+
+def test_export_download_stays_inside_export_folder(runs):
+    with pytest.raises(SV.BenchError):
+        SV.export_file("ui-x", "../secret.txt")
+    with pytest.raises(SV.BenchError):
+        SV.export_file("ui-x", "swiglu/t0/a1/candidate.py")
+
+
+def test_approve_requires_a_verified_kernel(runs):
+    with pytest.raises(SV.BenchError) as e:
+        SV.decide("ui-x", "swiglu", "t0", "a0", "approve")
+    assert e.value.status == 409
+    assert not (runs / "ui-x" / "decisions.jsonl").exists()
+
+
+def test_each_decision_logs_one_line(runs):
+    SV.decide("ui-x", "swiglu", "t0", "a0", "reject", "wrong on large M")
+    SV.decide("ui-x", "swiglu", "t0", "a1", "reject", "")
+    lines = (runs / "ui-x" / "decisions.jsonl").read_text().splitlines()
+    assert [json.loads(x)["attempt"] for x in lines] == ["swiglu/t0/a0", "swiglu/t0/a1"]
+    assert json.loads(lines[0])["note"] == "wrong on large M"
+
+
+def test_revise_needs_a_note_and_unknown_decisions_fail(runs):
+    with pytest.raises(SV.BenchError):
+        SV.decide("ui-x", "swiglu", "t0", "a0", "revise", "  ")
+    with pytest.raises(SV.BenchError):
+        SV.decide("ui-x", "swiglu", "t0", "a0", "ship-it")
+
+
+def test_demo_replay_passes_the_fixed_seed(runs, monkeypatch):
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, cmd, **kw):
+            seen["cmd"] = cmd
+
+        def poll(self):
+            return 0
+    monkeypatch.setattr(SV.subprocess, "Popen", FakePopen)
+    SV.start_run("swiglu", mode="replay", recording="demo")
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--acceptance-seed") + 1] == str(SV.DEMO_SEED)
+    assert cmd[cmd.index("--replay-from") + 1] == str(SV.DEMO_RECORDING)
+    assert "--no-docker" not in cmd
+
+
+def test_start_run_validates_input(runs):
+    with pytest.raises(SV.BenchError):
+        SV.start_run("not_an_op", mode="replay", recording="demo")
+    with pytest.raises(SV.BenchError):
+        SV.start_run("swiglu", trials=50, mode="replay", recording="demo")
+
+
+def test_op_list_reads_specs_without_torch():
+    names = {o["name"] for o in SV.list_ops()}
+    assert {"swiglu", "softmax", "rope"} <= names and len(names) == 15
