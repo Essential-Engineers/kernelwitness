@@ -95,3 +95,10 @@ def test_evaluation_runs_are_read_only(runs):
         assert e.value.status == 403
     assert (runs / "egen-9" / "run.json").read_text() == '{"ops": {}}'
     assert not (runs / "egen-9" / "decisions.jsonl").exists() and not (runs / "egen-9" / "export").exists()
+
+
+def test_non_finite_numbers_are_sent_as_strings():
+    d = {"a": [1.0, float("inf"), {"b": float("nan")}], "c": -float("inf"), "d": "x"}
+    out = SV.json_safe(d)
+    assert out == {"a": [1.0, "inf", {"b": "nan"}], "c": "-inf", "d": "x"}
+    json.dumps(out, allow_nan=False)

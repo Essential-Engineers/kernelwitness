@@ -30,13 +30,16 @@ function parse(cell: string): [number, number] {
   return [p || 0, t || 0];
 }
 
-/** One mark per test case, in run order: green passed, red failed. */
+/** One mark per test case, in run order: green passed, red failed. Long groups wrap into even rows of at most 45. */
 function Strip({ passed, total, label }: { passed: number; total: number; label: string }) {
-  const w = 3, gap = 1, h = 12;
+  const w = 3, gap = 1, h = 12, rowGap = 3;
+  const rows = Math.max(1, Math.ceil(total / 45));
+  const perRow = Math.ceil(total / rows);
   return (
-    <svg className="strip" width={total * (w + gap)} height={h} role="img" aria-label={`${label}: ${passed} of ${total} cases pass`}>
+    <svg className="strip" width={Math.min(total, perRow) * (w + gap)} height={rows * (h + rowGap) - rowGap} role="img"
+      aria-label={`${label}: ${passed} of ${total} cases pass`}>
       {Array.from({ length: total }, (_, i) => (
-        <rect key={i} x={i * (w + gap)} y={0} width={w} height={h}
+        <rect key={i} x={(i % perRow) * (w + gap)} y={Math.floor(i / perRow) * (h + rowGap)} width={w} height={h}
           className={i < passed ? "die pass" : "die fail"} style={{ animationDelay: `${Math.min(i, 60) * 6}ms` }} />
       ))}
     </svg>

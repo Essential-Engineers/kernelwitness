@@ -110,6 +110,7 @@ function RunView({ id }: { id: string }) {
       )}
       {curOp && <AttemptSequence trials={trials} statuses={d.trials[curOp] ?? {}} selected={sel} onSelect={setPick} />}
       {d.running && flat.length === 0 && <p className="note pad">Agnes is writing the first kernel. Each attempt appears here once its audit finishes.</p>}
+      {det.error && <p className="error" role="alert">Could not load this attempt: {det.error}</p>}
       {det.data && det.data.op === curOp && sel === `${det.data.trial}/${det.data.attempt}` && (
         <>
           <Certificate d={det.data} />

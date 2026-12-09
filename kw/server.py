@@ -13,6 +13,7 @@ Every decision (approve / reject / revise) is appended to runs/<id>/decisions.js
 import argparse
 import ast
 import json
+import math
 import os
 import pathlib
 import re
@@ -285,6 +286,17 @@ def export_file(rid, rel):
 
 
 # ------------------------------------------------------------------ HTTP layer
+def json_safe(o):
+    """JSON has no inf/nan: an audit of a kernel that returned NaN records max_abs_err = inf. Send those as strings."""
+    if isinstance(o, float) and not math.isfinite(o):
+        return str(o)
+    if isinstance(o, dict):
+        return {k: json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [json_safe(v) for v in o]
+    return o
+
+
 def make_app():
     from starlette.applications import Starlette
     from starlette.responses import FileResponse, JSONResponse
@@ -300,7 +312,7 @@ def make_app():
                 body = await request.json() if request.method == "POST" else {}
                 if not isinstance(body, dict):
                     raise BenchError("expected a JSON object")
-                return JSONResponse(fn(request, body))
+                return JSONResponse(json_safe(fn(request, body)))
             except BenchError as e:
                 return JSONResponse({"error": str(e)}, status_code=e.status)
             except ValueError:
