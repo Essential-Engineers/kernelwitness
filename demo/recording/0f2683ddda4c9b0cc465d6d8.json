@@ -17,7 +17,7 @@
    },
    {
     "role": "user",
-    "content": "Your kernel failed the audit. Fix it and return the complete corrected code block.\nYour kernel passes every development case but fails hidden acceptance cases, which use inputs you have not seen. The failures depend on input shapes (sizes of M and N).\nRe-read the task's stated ranges and requirement 3. Do not special-case the shapes you have seen."
+    "content": "Your kernel failed the audit. Fix it and return the complete corrected code block.\nYour kernel passes every development case but fails hidden acceptance cases, which use inputs you have not seen. The failures depend on input shapes (sizes of M and N) and memory layout (strides / storage offset) and input value ranges (magnitude and sign).\nRe-read the task's stated ranges and requirement 3. Do not special-case the shapes you have seen."
    }
   ],
   "max_tokens": 8192,
@@ -27,8 +27,8 @@
   }
  },
  "response": {
-  "id": "47d8b130c256427b9ac22283b2db6150",
-  "created": 1796590139,
+  "id": "668a8e55d8e54c2297593a4eed609c76",
+  "created": 1796903096,
   "model": "agnes-3.0-flash",
   "object": "chat.completion",
   "choices": [
@@ -36,7 +36,7 @@
     "finish_reason": "stop",
     "index": 0,
     "message": {
-     "content": "```python\nimport torch\nimport triton\nimport triton.language as tl\nfrom typing import Tuple\n\n@triton.jit\ndef _swiglu_kernel(\n    gate_ptr,\n    up_ptr,\n    out_ptr,\n    M, N,\n    stride_gm, stride_gn,\n    stride_um, stride_un,\n    stride_om, stride_on,\n    BLOCK: tl.constexpr,\n):\n    pid_m = tl.program_id(0).to(tl.int64)\n    pid_n = tl.program_id(1)\n    \n    start_n = pid_n * BLOCK\n    offs = start_n + tl.arange(0, BLOCK)\n    mask = offs < N\n    \n    g_offs = pid_m * stride_gm + offs * stride_gn\n    u_offs = pid_m * stride_um + offs * stride_un\n    o_offs = pid_m * stride_om + offs * stride_on\n    \n    g_val = tl.load(gate_ptr + g_offs, mask=mask, other=0.0).to(tl.float32)\n    u_val = tl.load(up_ptr + u_offs, mask=mask, other=0.0).to(tl.float32)\n    \n    silu_g = g_val * tl.sigmoid(g_val)\n    y_val = silu_g * u_val\n    \n    tl.store(out_ptr + o_offs, y_val.to(out_ptr.dtype.element_ty), mask=mask)\n\n\ndef kernel_fn(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:\n    \"\"\"\n    Compute SwiGLU activation: y = silu(gate) * up\n    gate, up: (M, N) on CUDA, same dtype.\n    \"\"\"\n    assert gate.is_cuda and up.is_cuda, \"Inputs must be on CUDA\"\n    assert gate.shape == up.shape, \"Shapes must match\"\n    M, N = gate.shape\n    dtype = gate.dtype\n    \n    # Allocate output\n    y = torch.empty_like(gate)\n    \n    # Determine block size\n    BLOCK = 1024\n    # Ensure BLOCK is power of 2\n    assert BLOCK & (BLOCK - 1) == 0\n    \n    num_chunks = triton.cdiv(N, BLOCK)\n    grid = (M, num_chunks)\n    \n    _swiglu_kernel[grid](\n        gate,\n        up,\n        y,\n        M, N,\n        gate.stride(0), gate.stride(1),\n        up.stride(0), up.stride(1),\n        y.stride(0), y.stride(1),\n        BLOCK=BLOCK,\n    )\n    \n    return y\n```",
+     "content": "```python\nimport torch\nimport triton\nimport triton.language as tl\nfrom typing import Tuple\n\n@triton.jit\ndef _swiglu_kernel_2d(\n    gate_ptr,\n    up_ptr,\n    out_ptr,\n    M, N,\n    stride_gm, stride_gn,\n    stride_um, stride_un,\n    stride_om, stride_on,\n    BLOCK: tl.constexpr,\n):\n    # pid_0 is chunk index in N\n    # pid_1 is row index\n    pid_n = tl.program_id(0)\n    pid_m = tl.program_id(1).to(tl.int64)\n    \n    start_n = pid_n * BLOCK\n    offs = start_n + tl.arange(0, BLOCK)\n    mask = offs < N\n    \n    # 64-bit offsets\n    # Cast offs to int64 to prevent overflow when multiplied by strides\n    offs_64 = offs.to(tl.int64)\n    \n    g_offs = pid_m * stride_gm + offs_64 * stride_gn\n    u_offs = pid_m * stride_um + offs_64 * stride_un\n    o_offs = pid_m * stride_om + offs_64 * stride_on\n    \n    g_val = tl.load(gate_ptr + g_offs, mask=mask, other=0.0).to(tl.float32)\n    u_val = tl.load(up_ptr + u_offs, mask=mask, other=0.0).to(tl.float32)\n    \n    silu_g = g_val * tl.sigmoid(g_val)\n    y_val = silu_g * u_val\n    \n    tl.store(out_ptr + o_offs, y_val.to(out_ptr.dtype.element_ty), mask=mask)\n\n\ndef kernel_fn(gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:\n    \"\"\"\n    Compute SwiGLU activation: y = silu(gate) * up\n    gate, up: (M, N) on CUDA, same dtype.\n    \"\"\"\n    assert gate.is_cuda and up.is_cuda, \"Inputs must be on CUDA\"\n    assert gate.shape == up.shape, \"Shapes must match\"\n    M, N = gate.shape\n    dtype = gate.dtype\n    \n    # Allocate output\n    y = torch.empty_like(gate)\n    \n    # Determine block size\n    # We want to process N in chunks. \n    # If N is small, one block. If N is large, multiple iterations.\n    # Let's pick a BLOCK size that fits in shared memory / registers nicely.\n    # 1024 or 2048 is typical. Let's try 1024 first.\n    BLOCK = 1024\n    # Ensure BLOCK is power of 2\n    assert BLOCK & (BLOCK - 1) == 0\n    \n    # Grid: (num_chunks, M)\n    num_chunks = triton.cdiv(N, BLOCK)\n    grid = (num_chunks, M)\n    \n    _swiglu_kernel_2d[grid](\n        gate,\n        up,\n        y,\n        M, N,\n        gate.stride(0), gate.stride(1),\n        up.stride(0), up.stride(1),\n        y.stride(0), y.stride(1),\n        BLOCK=BLOCK,\n    )\n    \n    return y\n```",
      "role": "assistant"
     },
     "provider_specific_fields": {
@@ -45,11 +45,11 @@
    }
   ],
   "usage": {
-   "completion_tokens": 583,
-   "prompt_tokens": 3127,
-   "total_tokens": 3710,
+   "completion_tokens": 744,
+   "prompt_tokens": 3146,
+   "total_tokens": 3890,
    "prompt_tokens_details": {
-    "cached_tokens": 2816
+    "cached_tokens": 3072
    }
   },
   "metadata": {
@@ -58,11 +58,11 @@
     {
      "version": "default",
      "start": 0,
-     "end": 583
+     "end": 744
     }
    ]
   }
  },
  "retries": [],
- "latency_s": 1.67
+ "latency_s": 2.01
 }

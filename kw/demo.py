@@ -1,14 +1,15 @@
 """One-command reproducible test case (NFR-2): `make demo` or `python -m kw.demo`.
 
-Replays a RECORDED Agnes session (no network, no API key) for SwiGLU from E-GEN run 2, through the real audit in
-the Docker sandbox, and writes the witness. The story it shows:
-  attempt 0: Agnes's kernel passes all 252 development cases and the naive one-shape check,
-             but fails fresh held-out acceptance cases -> rejected, with dev-only feedback
-  attempt 1: Agnes's repair passes development, held-out acceptance and every integrity check -> verified
+Replays a RECORDED Agnes session (no network, no API key) for SwiGLU through the real audit in the Docker
+sandbox, and writes the witness. Attempt 0 is Agnes's first try from E-GEN run 2; the repairs were re-recorded on
+10 Dec 2026 under verifier v4.4 (its held-out set changed, so the old repair prompt no longer matched). The story:
+  attempt 0: passes all 252 development cases, the naive check and both KernelBench-style checks, but fails every
+             held-out input with more than 65,535 rows (its grid puts rows on an axis limited to 65,535)
+  attempt 1: the same mistake again; the loop notices it is stuck and restarts the conversation
+  attempt 2: passes development, all 282 held-out cases and every integrity check -> verified
 The Agnes replies are recorded; the audit itself runs live on your GPU, so the verdicts are recomputed.
 The held-out seed is FIXED (DEMO_SEED) so the replay is deterministic: normally every audit draws fresh held-out
-seeds and shapes. With this seed the held-out set includes a 65966-row case, which attempt 0 cannot launch
-(its grid puts rows on a grid axis limited to 65535).
+seeds and shapes.
 """
 import argparse
 import json

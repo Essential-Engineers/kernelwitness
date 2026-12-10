@@ -67,8 +67,9 @@ make corpus                # verifier regression on the labelled corpus (GPU)
 
 ```bash
 make demo                  # no API key needed: replays a recorded Agnes session (SwiGLU) through the live sandboxed audit
-                           # attempt 0 passes all 252 development cases and the naive check, fails held-out cases
-                           # (a 65966-row input); Agnes's repair is verified. About 30-70 s.
+                           # attempt 0 passes all 252 development cases and the naive and KernelBench-style checks,
+                           # fails every held-out input with more than 65,535 rows; attempt 1 repeats it; attempt 2
+                           # is verified. Repairs re-recorded under v4.4 on 10 Dec. About 3 minutes.
 # one op, live Agnes calls, recorded for replay
 .venv/bin/python -m kw.orchestrator --spec softmax --mode record --run runs/demo
 # the same session offline, no API key needed
@@ -201,7 +202,7 @@ Up to 4 repairs per trial. Verified counts were measured with the verifier of th
 | `abl-4` (ablation) | all 15 | pass/fail only | under v4: 39/45 | (run under v4) | 39/45 | 18/45 | 7.4k | 37 min |
 
 - **Held-out ops.** The loop and prompts were changed after looking at `egen-1`'s failures on the 10 development ops, so `egen-2` is not a held-out test. `heldout-1` is: 5 ops written after the code was frozen, never used for tuning. 15/15 verified, 8 on the first try.
-- **Ablation: does the audit evidence help Agnes repair?** Two paired runs, each pair under the same verifier (`egen-2`/`abl2-1` under v2, `egen-4`/`abl-4` under v4). Trials whose first try failed were repaired **38/40 (95%) with audit evidence vs 30/38 (79%) with pass/fail only** (Fisher exact p = 0.045); trials verified 73/75 vs 67/75 (p = 0.10). The pooled comparison was not pre-registered, and on the first pair alone the difference was not significant (13/13 vs 9/11, p = 0.20).
+- **Ablation: does the audit evidence help Agnes repair?** Two paired runs, each pair under the same verifier (`egen-2`/`abl2-1` under v2, `egen-4`/`abl-4` under v4). Trials whose first try failed were repaired **38/40 (95%) with audit evidence vs 30/38 (79%) with pass/fail only** (Fisher exact p = 0.045); trials verified 73/75 vs 67/75 (p = 0.10). The pooled comparison was not pre-registered, and on the first pair alone the difference was not significant (13/13 vs 9/11, p = 0.20). Re-scored with v4.4 verdicts (the 3 evidence-arm kernels that failed the v4.4 re-audit counted as unrepaired, since we cannot know whether more repairs would have fixed them; the pass/fail-only arms had no flips): 36/41 (88%) vs 30/38 (79%), p = 0.37; trials verified 70/75 vs 67/75, p = 0.56; first pair 12/14 vs 9/11, p = 1.0. Same direction, not significant. So the honest claim is: evidence helps repair in every comparison we ran, but the sample is too small to call it significant once the stricter audit is applied.
 - **`egen-4` and the 5 held-out ops:** `egen-4` covers all 15 ops; the 5 held-out ops had already been seen once (`heldout-1`), so in `egen-4` they are no longer held out.
 - **Static policy, out of sample:** in `egen-4` (fresh Agnes code), the policy rejected 4 of 89 attempts. 1 was right by design (Agnes set an attribute on the function object, which is state). 3 were false rejects of honest code (`x.device.type == "cuda"` twice, `from typing import Type` once); all three trials still verified after a repair, so 0 trials were lost, and v4.2 allows both.
 - **v4 re-audit.** Of 115 previously verified kernels, 114 still verify. The exception (`egen-1` SwiGLU) needs more shared memory than the GPU has on a no-unit-stride fp32 input, a real failure the v2 held-out set never exercised.
