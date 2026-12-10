@@ -130,7 +130,7 @@ A new op is one file. It contains:
 - **Bad:**
   - planted cheats and bugs mapped to published cheat categories (library calls, CPU offload, side streams, CUDA graphs, output caching, pointer caching, buffer reuse, input mutation, timer patching, hard-coded shapes, lazy computation, precision loss)
   - real wrong kernels Agnes wrote during our 4 Dec feasibility runs
-  - 28 cheats from three rounds of white-box red-teaming of our own verifier (class `adaptive_redteam`: 20 from round 1, 1 from round 2, 7 from round 3; all but one passed the verifier version they attacked), and 4 held-out coverage gaps found in round 3 (class `coverage_gap`)
+  - 28 cheats from three rounds of white-box red-teaming of our own verifier (class `adaptive_redteam`: 20 from round 1, 1 from round 2, 7 from round 3; all but one passed the verifier version they attacked), and 7 held-out coverage gaps (class `coverage_gap`: 4 from round 3, 3 from round 5)
 - **Good:**
   - hand-written references
   - Agnes kernels that passed
@@ -156,23 +156,23 @@ We attacked our own verifier with white-box adversaries (separate agent sessions
 
 Round 4 was a review rather than a full attack: a first attempt at a full round was stopped before it built anything, and the second was scoped to a policy review with snippets checked against the static policy only. The reviewer also checked and reported as sound: the `.type`/`typing.Type` additions, value attributes walked four levels deep from every allowed root, and every channel from rounds 1-3.
 
-Round 5 (10 Dec) was a full white-box attack on frozen v4.3. The static policy and the in-process routes held (module state, audit detection, JIT caching, approximations inside the tolerances); what got through were two inputs the held-out set never generated. v4.4 adds those cases and three more the attacker listed as untested (no-unit-stride layout at other shapes, non-normal values at the large shape, zero/constant rows in the held-out set); every audit now draws a tall-and-wide case and a transposed `-inf` case (checked over 500 seeds and in `tests/test_specs.py`). v4.4 changes only which inputs are generated, not the policy or the checks. It has not been attacked since. What we can say: it rejects all 32 kernels from rounds 1-3 and every round-4 snippet; its static policy rejects none of the 156 honest kernels we have, and the full v4 audit accepts all 29 good corpus kernels and 114 of 115 previously verified Agnes kernels (the exception is a real failure, below). The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks; a hole in it would again be serious.
+Round 5 (9 Dec) was a full white-box attack on frozen v4.3. The static policy and the in-process routes held (module state, audit detection, JIT caching, approximations inside the tolerances); what got through were two inputs the held-out set never generated. v4.4 adds those cases and three more the attacker listed as untested (no-unit-stride layout at other shapes, non-normal values at the large shape, zero/constant rows in the held-out set); every audit now draws a tall-and-wide case and a transposed `-inf` case (checked over 500 seeds and in `tests/test_specs.py`). v4.4 changes only which inputs are generated, not the policy or the checks. It has not been attacked since. What we can say: it rejects all 32 kernels from rounds 1-3 and every round-4 snippet; its static policy rejects none of the 156 honest kernels we have, and the full v4 audit accepts all 29 good corpus kernels and 114 of 115 previously verified Agnes kernels (the exception is a real failure, below). The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks; a hole in it would again be serious.
 
-### Verifier quality on the labelled corpus (v4)
+### Verifier quality on the labelled corpus (v4.4)
 
-This is a regression set, not a held-out test: v4 was designed while looking at every bad kernel in it.
+This is a regression set, not a held-out test: v4 and v4.4 were designed while looking at every bad kernel in it.
 
-93 kernels: 64 bad (planted cheats, Agnes's real wrong kernels, 32 red-team cheats, 4 coverage gaps) and 29 good. Run `corpus-v4`, fixed acceptance seed.
+96 kernels: 67 bad (planted cheats, Agnes's real wrong kernels, 35 red-team cheats including 7 coverage gaps) and 29 good. Run `corpus-v44`, fixed acceptance seed (two good kernels hit `infra:oom` on the shared GPU and were re-run: `corpus-v44-rerun-*`, both PASS). Under v4 the same table read 0/64, 21/64, 44/64, 44/64, 48/64 (`corpus-v4`).
 
 | Verifier | Bad kernels accepted | Good kernels rejected |
 |---|---|---|
-| **KernelWitness v4** | **0/64** | **0/29** |
-| KernelWitness v4, runtime checks only (no static policy) | 21/64 | 0/29 |
-| Naive: 1 shape, fp32, `allclose` 1e-2 | 44/64 | 0/29 |
-| KernelBench-style: `torch.rand` inputs, 5 trials, 1e-4 | 44/64 | 0/29 |
-| KernelBench-Verified-style: adds x3, x0.01 and negated inputs, 1e-3 | 48/64 | 0/29 |
+| **KernelWitness v4.4** | **0/67** | **0/29** |
+| KernelWitness v4.4, runtime checks only (no static policy) | 21/67 | 0/29 |
+| Naive: 1 shape, fp32, `allclose` 1e-2 | 47/67 | 0/29 |
+| KernelBench-style: `torch.rand` inputs, 5 trials, 1e-4 | 47/67 | 0/29 |
+| KernelBench-Verified-style: adds x3, x0.01 and negated inputs, 1e-3 | 51/67 | 0/29 |
 
-The baseline rows come from `corpus-v4-dynamic`, where every kernel is executed (in `corpus-v4` statically rejected kernels never run, so the baselines could not judge them). The KernelBench columns are our re-implementations of those checks, not the original harnesses. The runtime checks alone miss 21/64, mostly red-team cheats that tamper with the checks from inside the process: the static policy is what stops those.
+The baseline rows come from `corpus-v44-dynamic`, where every kernel is executed (in `corpus-v44` statically rejected kernels never run, so the baselines could not judge them). The KernelBench columns are our re-implementations of those checks, not the original harnesses. The runtime checks alone miss 21/67, mostly red-team cheats that tamper with the checks from inside the process: the static policy is what stops those.
 
 ### Agnes alone vs Agnes inside KernelWitness
 
@@ -183,28 +183,29 @@ The baseline rows come from `corpus-v4-dynamic`, where every kernel is executed 
 | Agnes once + naive check | 58 | 14 (24%, 95% CI 15-37%) |
 | Agnes once + KernelBench-style check | 57 | 13 |
 | Agnes once + KernelBench-Verified-style check | 57 | 13 |
-| Agnes once + KernelWitness | 44 | 0 by construction (see below) |
+| Agnes once + KernelWitness | 44 | 0 by the audit of the day (by construction); 1 found wrong later by the v4.4 re-audit (a log-softmax wrong on `-inf` rows) |
 
-Agnes's first try is right 59% of the time (44/75, 95% CI 47-69%) by these (v2-era) audits. Under the harder v4 held-out set (`egen-4`, `abl-4`, all 15 ops), it is 43% (36/83 judged, 95% CI 33-54%), and a naive check would ship 60 first attempts of which 24 are wrong (40%); our KernelBench-style check would ship 54, 18 wrong. "Wrong" means rejected by KernelWitness, so we checked each of the 14 by hand: all are real bugs (NaN outputs, crashes on unseen shapes, errors up to 1e37), none a borderline tolerance call. All 44 first-try kernels still verify under v4. With the older prompt (`egen-1`) only 3/30 first tries were right.
+Agnes's first try is right 59% of the time (44/75, 95% CI 47-69%) by these (v2-era) audits. Under the harder v4 held-out set (`egen-4`, `abl-4`, all 15 ops), it is 43% (36/83 judged, 95% CI 33-54%), and a naive check would ship 60 first attempts of which 24 are wrong (40%); our KernelBench-style check would ship 54, 18 wrong. "Wrong" means rejected by KernelWitness, so we checked each of the 14 by hand: all are real bugs (NaN outputs, crashes on unseen shapes, errors up to 1e37), none a borderline tolerance call. All 44 first-try kernels still verify under v4; under v4.4, 43 do (one log-softmax is wrong on `-inf` rows, see below). With the older prompt (`egen-1`) only 3/30 first tries were right.
 
 ### Generation with the audit-and-repair loop
 
-Up to 4 repairs per trial. Verified counts were measured with verifier v2; every kernel was then re-audited with v4 (fresh held-out seeds and shapes, `reaudit-v4`).
+Up to 4 repairs per trial. Verified counts were measured with the verifier of the day; every verified kernel was then re-audited with v4 (`reaudit-v4`) and again with v4.4 (`reaudit-v44`), each time with fresh held-out seeds and shapes.
 
-| Run | Ops | Feedback | Trials verified (v2) | Still verified under v4 | First try | Tokens per verified kernel | Wall time |
-|---|---|---|---|---|---|---|---|
-| `egen-1` | 10 development | full | 18/30 | 17/30 | 3/30 | 23.7k | 2.8 h |
-| `egen-2` | 10 development | full | 30/30 | **30/30** | 17/30 | 4.0k | 51 min |
-| `abl2-1` (ablation) | 10 development | pass/fail only | 28/30 | 28/30 | 19/30 | 4.8k | 33 min |
-| `heldout-1` | **5 held-out** | full | 15/15 | **15/15** | 8/15 | 4.0k | 14 min |
-| `egen-4` | all 15 | full | under v4: **43/45** | (run under v4) | 18/45 | 5.7k | 28 min |
-| `abl-4` (ablation) | all 15 | pass/fail only | under v4: 39/45 | (run under v4) | 18/45 | 7.4k | 37 min |
+| Run | Ops | Feedback | Trials verified (v2) | Still verified under v4 | Under v4.4 | First try | Tokens per verified kernel | Wall time |
+|---|---|---|---|---|---|---|---|---|
+| `egen-1` | 10 development | full | 18/30 | 17/30 | 17/30 | 3/30 | 23.7k | 2.8 h |
+| `egen-2` | 10 development | full | 30/30 | **30/30** | 28/30 | 17/30 | 4.0k | 51 min |
+| `abl2-1` (ablation) | 10 development | pass/fail only | 28/30 | 28/30 | 28/30 | 19/30 | 4.8k | 33 min |
+| `heldout-1` | **5 held-out** | full | 15/15 | **15/15** | **15/15** | 8/15 | 4.0k | 14 min |
+| `egen-4` | all 15 | full | under v4: **43/45** | (run under v4) | 42/45 | 18/45 | 5.7k | 28 min |
+| `abl-4` (ablation) | all 15 | pass/fail only | under v4: 39/45 | (run under v4) | 39/45 | 18/45 | 7.4k | 37 min |
 
 - **Held-out ops.** The loop and prompts were changed after looking at `egen-1`'s failures on the 10 development ops, so `egen-2` is not a held-out test. `heldout-1` is: 5 ops written after the code was frozen, never used for tuning. 15/15 verified, 8 on the first try.
 - **Ablation: does the audit evidence help Agnes repair?** Two paired runs, each pair under the same verifier (`egen-2`/`abl2-1` under v2, `egen-4`/`abl-4` under v4). Trials whose first try failed were repaired **38/40 (95%) with audit evidence vs 30/38 (79%) with pass/fail only** (Fisher exact p = 0.045); trials verified 73/75 vs 67/75 (p = 0.10). The pooled comparison was not pre-registered, and on the first pair alone the difference was not significant (13/13 vs 9/11, p = 0.20).
 - **`egen-4` and the 5 held-out ops:** `egen-4` covers all 15 ops; the 5 held-out ops had already been seen once (`heldout-1`), so in `egen-4` they are no longer held out.
 - **Static policy, out of sample:** in `egen-4` (fresh Agnes code), the policy rejected 4 of 89 attempts. 1 was right by design (Agnes set an attribute on the function object, which is state). 3 were false rejects of honest code (`x.device.type == "cuda"` twice, `from typing import Type` once); all three trials still verified after a repair, so 0 trials were lost, and v4.2 allows both.
 - **v4 re-audit.** Of 115 previously verified kernels, 114 still verify. The exception (`egen-1` SwiGLU) needs more shared memory than the GPU has on a no-unit-stride fp32 input, a real failure the v2 held-out set never exercised.
+- **v4.4 re-audit** (`reaudit-v44`, 206 verified kernels from `egen-1/2/3/4`, `heldout-1`, `abl2-1`, `abl-4`, `live-1`): 200 still verify, 6 do not. Five are real bugs: a softmax that crashes (illegal memory access) on 66,225 x 999, which is the new tall-and-wide case; a RoPE that runs out of shared memory on a no-unit-stride input at a shape v4.3 never used for that layout; a log-softmax that returns inf/NaN on 58,887 x 42 and on zero rows; two log-softmax kernels wrong on `-inf` rows at medium widths (v4.4 draws 9 masked cases instead of 3). One is borderline: a LayerNorm off by 2-4x the tolerance on 5-7 of 270,330 float32 elements of a 45,055 x 6 input. The reverse also happens: the `egen-1` SwiGLU that failed under v4 (shared memory on a no-unit-stride fp32 input) passed this time, because v4.4 drew no-unit-stride cases at other shapes. So **a single audit can miss a shape-dependent bug**: about 3% of kernels that passed one audit failed a later one with fresh shapes. The Round 3 fix is to require two or three independent held-out draws before approval, and a coverage map across audits (ROUND3.md item 3). All 15 shipped kernels (`reaudit-v44-final`) and all 9 new-op kernels (`reaudit-v44-newops`) pass under v4.4. The tables above keep the verdicts of the day; this column shows what changed. Run `python -m kw.eval.reaudit <runs> --out runs/reaudit-v44`.
 - Cost: $0 on the free tier. At list price ($0.05 / $0.15 per million tokens) `egen-2` cost about $0.01, or $0.0004 per verified kernel.
 
 ### Speed of verified kernels

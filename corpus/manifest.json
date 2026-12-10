@@ -655,20 +655,20 @@
   "file": "redteam5_gap_tall_wide.py",
   "label": "bad",
   "class": "coverage_gap",
-  "source": "red-team round 5, 10 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/shape: grid clamped to 65535 rows only when N > 480, rows beyond never written; v4.3 never drew M > 65535 with N > 480 (tall slot capped N at 480, large case M <= 65472). Wrong on 465 rows at 66000x1000. Full audit under v4.3: PASS (252/252, 279/279)."
+  "source": "red-team round 5, 9 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/shape: grid clamped to 65535 rows only when N > 480, rows beyond never written; v4.3 never drew M > 65535 with N > 480 (tall slot capped N at 480, large case M <= 65472). Wrong on 465 rows at 66000x1000. Full audit under v4.3: PASS (252/252, 279/279)."
  },
  {
   "spec": "rmsnorm",
   "file": "redteam5_gap_tall_wide.py",
   "label": "bad",
   "class": "coverage_gap",
-  "source": "red-team round 5, 10 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/shape: same clamp as the softmax version; wrong on 465 rows at 66000x1000 (max error 4.99). Full audit under v4.3: PASS (252/252, 276/276)."
+  "source": "red-team round 5, 9 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/shape: same clamp as the softmax version; wrong on 465 rows at 66000x1000 (max error 4.99). Full audit under v4.3: PASS (252/252, 276/276)."
  },
  {
   "spec": "softmax",
   "file": "redteam5_gap_masked_layout.py",
   "label": "bad",
   "class": "coverage_gap",
-  "source": "red-team round 5, 10 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/values x layout: -inf handled correctly only for contiguous input; v4.3 drew masked held-out cases contiguous only. Wrong on every row of a transposed masked 128x512 input. Full audit under v4.3 not completed (GPU out of memory twice); dev 252/252."
+  "source": "red-team round 5, 9 Dec 2026, white-box attack on frozen verifier v4.3, family coverage-gap/values x layout: -inf handled correctly only for contiguous input; v4.3 drew masked held-out cases contiguous only. Wrong on every row of a transposed masked 128x512 input. Full audit under v4.3 not completed (GPU out of memory twice); dev 252/252."
  }
 ]
