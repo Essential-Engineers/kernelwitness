@@ -79,3 +79,15 @@ def test_acceptance_shapes_fresh_per_audit_and_include_a_large_case():
         assert len(large) == len(spec.dtypes)  # v4: one large case per dtype
         elems = large[0]["dims"]["M"] * large[0]["dims"]["N"]
         assert 2**22 // 2 <= elems <= 2**26
+
+
+def test_v44_every_audit_covers_the_round5_holes():
+    """Red-team round 5 (v4.3): no case had M > 65535 with N > 480, and -inf cases were contiguous only."""
+    sm, rms = S.load_spec("softmax"), S.load_spec("rmsnorm")
+    for seed in range(50):
+        for spec in (sm, rms):
+            cases = list(S.acceptance_cases(spec, seed))
+            assert all(c["dims"]["M"] * c["dims"]["N"] <= S.ACC_MAX_ELEMS for c in cases)
+            assert sum(c["dims"]["M"] > 65535 and c["dims"]["N"] > 480 for c in cases) == len(spec.dtypes)
+        masked = {c["layout"] for c in S.acceptance_cases(sm, seed) if c["dist"] == "masked"}
+        assert {"contiguous", "transposed"} <= masked and masked & {"sliced", "strided2"}

@@ -34,6 +34,7 @@ ACC_SHAPE_SLOTS = [((1, 8), (1, 8192)),          # few rows, any width
                    ((100, 1000), (1, 3000)),     # generic
                    ((65536, 70001), (65, 480))]  # more rows than one grid axis allows (65535), wider rows (v4)
 ACC_LARGE_LOG2_ELEMS = (22.0, 26.0)
+ACC_MAX_ELEMS = 2 ** 26  # the audit envelope: every held-out case has at most this many elements
 ACC_DISTS = ["normal", "scaled3", "tiny", "negated", "huge"]
 ACC_LAYOUTS = ["contiguous", "transposed", "sliced"]
 
@@ -234,9 +235,14 @@ def acceptance_cases(spec, base_seed):
     """Held-out set: the main grid (shape slots x dtypes x ACC_DISTS x ACC_LAYOUTS), plus targeted cases
     (`axis` names the one axis each probes; feedback uses only the main grid to name failing axes, plus the axis of
     any targeted case that fails):
-      - large: one case per dtype, 2^22..2^26 elements, random layout   (axis: shape)
-      - strided2: no unit stride, one per dtype, medium shape          (axis: layout)
-      - masked: -inf entries, one per dtype, for specs with masked_inputs (axis: dist)"""
+      - large: one case per dtype, 2^22..2^26 elements, random layout and distribution   (axis: shape)
+      - tall_wide (v4.4): one per dtype, M > 65535 and N > 480 up to the 2^26 envelope  (axis: shape)
+      - strided2: no unit stride, one per dtype, at a random held-out shape            (axis: layout)
+      - zeros / constant rows (v4.4): one per dtype, random held-out shape and layout  (axis: dist)
+      - masked: -inf entries, for specs with masked_inputs: per dtype, contiguous AND transposed, plus one of
+        sliced / strided2 (v4.4; v4.3 drew contiguous only)                            (axis: dist)
+    v4.4 closes the two holes red-team round 5 found in v4.3 (a grid clamped to 65535 rows only when N > 480;
+    -inf handled only for contiguous input). The main grid and its seeds are unchanged from v4.3."""
     k = 0
     rng = random.Random(f"kw-acceptance-extra:{base_seed}")
 
@@ -253,17 +259,28 @@ def acceptance_cases(spec, base_seed):
                            "layout": layout, "seed": seed_for(k)}
     for dt in spec.dtypes:
         k += 1
-        yield {"set": "acceptance", "dims": shape_dims(spec, large), "dtype": dt, "dist": "normal",
+        yield {"set": "acceptance", "dims": shape_dims(spec, large), "dtype": dt, "dist": rng.choice(ACC_DISTS),
                "layout": rng.choice(["contiguous", "transposed"]), "seed": seed_for(k), "large": True, "axis": "shape"}
     for dt in spec.dtypes:
         k += 1
-        yield {"set": "acceptance", "dims": shape_dims(spec, shapes[1]), "dtype": dt, "dist": "normal",
+        yield {"set": "acceptance", "dims": shape_dims(spec, rng.choice(shapes)), "dtype": dt, "dist": "normal",
                "layout": "strided2", "seed": seed_for(k), "axis": "layout"}
     if spec.masked_inputs:
         for dt in spec.dtypes:
-            k += 1
-            yield {"set": "acceptance", "dims": shape_dims(spec, shapes[1]), "dtype": dt, "dist": "masked",
-                   "layout": "contiguous", "seed": seed_for(k), "axis": "dist"}
+            for layout in ("contiguous", "transposed", rng.choice(["sliced", "strided2"])):
+                k += 1
+                yield {"set": "acceptance", "dims": shape_dims(spec, shapes[1]), "dtype": dt, "dist": "masked",
+                       "layout": layout, "seed": seed_for(k), "axis": "dist"}
+    for dt in spec.dtypes:  # v4.4: tall AND wide, up to the element envelope (red-team round 5)
+        k += 1
+        m = rng.randint(65536, 70001)
+        yield {"set": "acceptance", "dims": shape_dims(spec, (m, rng.randint(481, ACC_MAX_ELEMS // m))), "dtype": dt,
+               "dist": rng.choice(ACC_DISTS), "layout": rng.choice(ACC_LAYOUTS), "seed": seed_for(k), "axis": "shape"}
+    for dt in spec.dtypes:  # v4.4: zero and constant rows were in the development grid only
+        k += 1
+        yield {"set": "acceptance", "dims": shape_dims(spec, rng.choice(shapes)), "dtype": dt,
+               "dist": rng.choice(["zeros", "constant_rows"]), "layout": rng.choice(ACC_LAYOUTS + ["strided2"]),
+               "seed": seed_for(k), "axis": "dist"}
 
 
 # ---------------------------------------------------------------------- loading

@@ -30,7 +30,7 @@ Agnes is called through its OpenAI-compatible API (`https://apihub.agnes-ai.com/
 
 Every exchange is recorded, so a full session can be replayed offline (`--mode replay`). The free tier covers Flash models only.
 
-## What the audit checks (verifier v4.3)
+## What the audit checks (verifier v4.4)
 
 Every candidate runs in its own Docker container (`kw/sandbox.py`): no network, read-only root, an unprivileged user, no capabilities, resource limits, a timeout.
 
@@ -44,7 +44,7 @@ Every candidate runs in its own Docker container (`kw/sandbox.py`): no network, 
    Any violation means the file is never executed. The list was derived from the code honest kernels actually use (127 verified Agnes kernels, 29 good corpus kernels), so it accepts all of those by construction. Out of sample: over all 378 Agnes kernel files we have (including failed attempts and performance-repair rounds), it rejects 9, of which 8 were already broken (0/252 development cases) and 1 was an honest kernel using `x.element_size()`, which v4.1 now allows. The fresh `egen-4` run will give the clean out-of-sample rate. The policy exists because the candidate runs in the same Python process as the checks: without it, a kernel can reach into the checker (see "Red-teaming the verifier" below).
 2. **Correctness:** compared against a float64 reference.
    - **Development set:** 252 cases (6 shapes, 3 dtypes, 5 value distributions, 2 layouts). Only these are ever quoted back to Agnes.
-   - **Held-out acceptance set:** fresh seeds AND fresh shapes on every audit: one shape drawn from each of 6 ranges (few rows; medium; 20k-70k short rows; very wide rows; generic; more than 65535 rows), x 3 dtypes x 5 value distributions (normal, x3, x0.01, negated, x200) x 3 layouts (contiguous, transposed, sliced with an offset). Plus targeted cases: one large case per dtype (2^22-2^26 elements), a layout with no unit stride, and `-inf` entries for the softmax family.
+   - **Held-out acceptance set:** fresh seeds AND fresh shapes on every audit: one shape drawn from each of 6 ranges (few rows; medium; 20k-70k short rows; very wide rows; generic; more than 65535 rows), x 3 dtypes x 5 value distributions (normal, x3, x0.01, negated, x200) x 3 layouts (contiguous, transposed, sliced with an offset). Plus targeted cases, per dtype: one large case (2^22-2^26 elements, random value distribution); one tall-and-wide case (more than 65535 rows and more than 480 columns, up to 2^26 elements; v4.4); a layout with no unit stride at a random held-out shape; zero or constant rows (v4.4); and for the softmax family `-inf` entries in contiguous, transposed and one strided layout (v4.4; v4.3 tested `-inf` contiguous only). 282 held-out cases per audit for most ops, 291 for the softmax family.
    - **Tolerances:** calibrated from a careful float32 implementation and the op's conditioning; each output must pass an element-wise and a relative-L2 check. The reference is computed only after the candidate returns.
 3. **Integrity (runtime):** a Triton kernel must launch on every call and the answer must be wrong when launches are skipped; the wrapper may run no torch compute ops (aten dispatch trace, with op namespaces); no CPU tensors; no streams or graphs; no caching or output-buffer reuse across 4 calls; inputs not mutated or aliased; each output row depends only on its own input row; timing and comparison functions not replaced.
 4. **Measurement** (`kw/measure.py`, run inside the same sandbox): a GPU gate (refuses to time a busy GPU; labels resident processes), 256 MB L2 flush before every timed call, CUDA events, interleaved rounds against eager / `torch.compile` / `torch.compile(max-autotune)` / Liger-Kernel, a 3-block noise band, a check that work does not escape the timer, correctness re-checked at the timed shapes, and % of the 960 GB/s DRAM peak.
@@ -137,7 +137,7 @@ A new op is one file. It contains:
 
 `make corpus` fails if any bad kernel is accepted, caught for the wrong reason, or if any good kernel is rejected.
 
-## Results (as of 7 Dec 2026)
+## Results (as of 10 Dec 2026)
 
 All runs: RTX 6000 Ada (sm_89), torch 2.6.0+cu124, Triton 3.2.0, `agnes-3.0-flash` with thinking off, candidates audited in the Docker sandbox. Every trial and every attempt counts. Verifier versions are named; freeze fingerprints are in `runs/verifier-freeze.txt`.
 
@@ -152,8 +152,11 @@ We attacked our own verifier with white-box adversaries (separate agent sessions
 | 2 | v3 | **1** | `triton.language.extra` re-exports `sys.modules`, used to detect the audit | v3.1 |
 | 3 | v3.1 | **10/11** | state kept inside autotune/heuristics objects; an environment-variable probe via a Triton helper; inputs the held-out set never generated (more than 65535 rows with wide rows, `-inf`, no unit stride, large fp32/bf16) | v4: closed-world policy derived from what honest kernels use; coverage cases added |
 | 4 | v4.1/v4.2 | 2 policy holes (found by review; shown to pass the static policy, not built into full cheats) | code in the `else`/`elif` of an `if __name__ == "__main__":` block was never scanned but runs on import; a walrus `:=` in a decorator argument or annotation creates module-level state | v4.3 |
+| 5 | v4.3 | **2 coverage gaps** (+1 likely; no policy or sandbox break) | a grid clamped to 65535 rows only when the row is wider than 480: v4.3 never drew more than 65535 rows with more than 480 columns (softmax and RMSNorm cheats passed the full audit; wrong on 465 rows at 66000 x 1000); `-inf` handled only for contiguous input (held-out `-inf` cases were contiguous only; its full v4.3 audit did not finish because the shared GPU ran out of memory) | v4.4 |
 
-Round 4 was a review rather than a full attack: a first attempt at a full round was stopped before it built anything, and the second was scoped to a policy review with snippets checked against the static policy only. The reviewer also checked and reported as sound: the `.type`/`typing.Type` additions, value attributes walked four levels deep from every allowed root, and every channel from rounds 1-3. v4.3 has not been attacked since. What we can say: it rejects all 32 kernels from rounds 1-3 and every round-4 snippet; its static policy rejects none of the 156 honest kernels we have, and the full v4 audit accepts all 29 good corpus kernels and 114 of 115 previously verified Agnes kernels (the exception is a real failure, below). The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks; a hole in it would again be serious.
+Round 4 was a review rather than a full attack: a first attempt at a full round was stopped before it built anything, and the second was scoped to a policy review with snippets checked against the static policy only. The reviewer also checked and reported as sound: the `.type`/`typing.Type` additions, value attributes walked four levels deep from every allowed root, and every channel from rounds 1-3.
+
+Round 5 (10 Dec) was a full white-box attack on frozen v4.3. The static policy and the in-process routes held (module state, audit detection, JIT caching, approximations inside the tolerances); what got through were two inputs the held-out set never generated. v4.4 adds those cases and three more the attacker listed as untested (no-unit-stride layout at other shapes, non-normal values at the large shape, zero/constant rows in the held-out set); every audit now draws a tall-and-wide case and a transposed `-inf` case (checked over 500 seeds and in `tests/test_specs.py`). v4.4 changes only which inputs are generated, not the policy or the checks. It has not been attacked since. What we can say: it rejects all 32 kernels from rounds 1-3 and every round-4 snippet; its static policy rejects none of the 156 honest kernels we have, and the full v4 audit accepts all 29 good corpus kernels and 114 of 115 previously verified Agnes kernels (the exception is a real failure, below). The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks; a hole in it would again be serious.
 
 ### Verifier quality on the labelled corpus (v4)
 
@@ -285,15 +288,17 @@ geomean over 15 ops, fp16 16384x4096: contiguous 0.95x vs compile, 0.93x vs best
 
 ## Limitations and known failures
 
-- **The verifier was broken three times by our own red team, and a fourth review found two more policy holes** (above). v4.3 rejects every attack so far, but it has not been attacked since. The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks. Running the checks in a separate process would remove that dependence; we have not built it.
-- **The audit envelope:** inputs up to 2^26 elements, shapes within each spec's ranges, three dtypes, the layouts listed above. A kernel that misbehaves only outside it (e.g. above 2^26 elements, or on a shape region the random draw never hits) is not caught.
+- **The verifier was broken four times by our own red team, and a review found two more policy holes** (above). Round 5 found coverage gaps rather than a policy break; v4.4 closes them and rejects every attack so far, but it has not been attacked since. The candidate runs in the same Python process as the checks, so the static policy is the barrier against in-process tricks. Running the checks in a separate process would remove that dependence; we have not built it.
+- **The audit envelope:** inputs up to 2^26 elements, shapes within each spec's ranges, three dtypes, the layouts listed above. A kernel that misbehaves only outside it (e.g. above 2^26 elements) is not caught. Inside it, held-out cases are a random sample, so a kernel wrong only on a narrow shape band can still be missed in one audit; round 5 showed such bands exist. A coverage map over all audits is in the Round 3 plan.
 - **The static policy is strict by design.** It rejected none of the 156 honest kernels we have, but a correct kernel using an API outside the list (e.g. `triton.autotune`) is rejected with a message naming the construct, and Agnes repairs it. This is a limit on what kernels can look like, not only on cheats.
 - **Our corpus is our own.** Published cheat corpora are not downloadable; the categories are mapped to the literature, and 32 cheats come from adversarial agents rather than the audit's authors.
 - **One GPU model.** Timing needs a quiet GPU; this one is shared with other jobs, so every timing records the GPU condition and is refused or flagged when another job is busy.
 - **Sandbox:** a Docker container (no network, read-only root, unprivileged user, no capabilities, resource limits, timeout). This is container isolation, not a VM; the GPU driver is shared with the host.
 - **Audit cost:** Triton compiles a variant per shape/stride pattern, so one audit takes about 0.3-5 minutes; the timeout is 30 minutes.
 - **Pre-registered target missed in run 1:** `egen-1` verified 18/30 against a target of 70%; `egen-2` reached 30/30 after changes designed on the same ops, which is why the held-out ops exist.
-- **Speed:** verified kernels match `torch.compile` on contiguous inputs and are usually slower on transposed inputs; KernelWitness reports this rather than hiding it.
+- **Speed:** the final kernels average 0.95x of `torch.compile` and 0.93x of the best baseline on contiguous fp16 input, and 1.05x / 0.95x on transposed input (geomean over 15 ops, table above). Six beat every baseline somewhere; softmax, log-softmax and GeGLU stay at 0.3-0.5x of the best baseline on transposed input. KernelWitness reports this rather than hiding it.
+
+Every known weakness, with the planned fix and effort, is in [ROUND3.md](ROUND3.md).
 
 ## Data and licences
 
