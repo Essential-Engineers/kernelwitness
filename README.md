@@ -15,9 +15,9 @@ Built for CODE RED '26, Track 3 (Agnes AI: AI for Science and Physical AI, "Oper
 
 ## Video (2:30)
 
-[![KernelWitness Round 2 video: click to download and play](docs/video_poster.png)](docs/KernelWitness_Round2.mp4?raw=true)
+https://github.com/user-attachments/assets/1892cae8-a3ce-4103-84ca-896fd9ffe583
 
-[Download the Round 2 video](docs/KernelWitness_Round2.mp4?raw=true) (2:30, 5 MB, MP4): the problem, how the audit works, the review bench replaying a recorded Agnes session (failed, failed, verified), then the evidence: the labelled corpus, red-teaming, new ops from Qwen3.5 and Gemma, speed, and what failed. Every number in it is from this README (verifier v4.4).
+The same video is in the repo: [docs/KernelWitness_Round2.mp4](docs/KernelWitness_Round2.mp4?raw=true) (2:30, 5 MB, MP4). It covers the problem, how the audit works, the review bench replaying a recorded Agnes session (failed, failed, verified), then the evidence: the labelled corpus, red-teaming, new ops from Qwen3.5 and Gemma, speed, and what failed. Every number in it is from this README (verifier v4.4).
 
 ## Where Agnes is used
 
