@@ -11,8 +11,6 @@ KernelWitness audits LLM-written Triton kernels before you use them. It is for M
 
 On a labelled corpus of 96 kernels, the audit accepts **0 of 67** bad kernels (planted cheats, real wrong model output, and red-team attacks on the verifier) and rejects **0 of 29** good ones. A naive one-shape check accepts 47 of the bad ones, and a KernelBench-style check also accepts 47 ([details](docs/results.md#verifier-quality-on-the-labelled-corpus-v44)).
 
-![The review bench showing a failed attempt](docs/bench.png)
-
 > **Status: research prototype.** It is tested on Linux with one NVIDIA GPU (RTX 6000 Ada, sm_89), torch 2.6.0 and Triton 3.2.0. The verifier is at v4.4; the [known weaknesses](ROADMAP.md) are written down. Interfaces may change before 1.0.
 
 ## Contents
