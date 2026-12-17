@@ -9,6 +9,7 @@ All notable changes to this project are listed here. Verifier versions (`v4.4`, 
 - The witness's reproduce command is now the sandboxed `python -m kw.audit ... --acceptance-seed S --draws N`.
 
 ### Added
+- Works as a plain `pip install`: `kw/paths.py` puts runs and `.env` in `KW_HOME` or the current directory (the repo root in a checkout); the sandbox Dockerfile moved to `kw/docker/` and ships in the package; `python -m kw.sandbox build` / `make sandbox` builds the image.
 - Apache-2.0 license, contributing guide, code of conduct, security policy, issue and pull request templates, CI for the unit tests.
 - `python -m kw.audit --spec <op> <kernel.py>`: audit one kernel file in the sandbox, with an exit status usable in CI.
 - `docs/audit.md` (full audit specification) and `docs/results.md` (all evaluation results); `ROADMAP.md` (known weaknesses and planned fixes).

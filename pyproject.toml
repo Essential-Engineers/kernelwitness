@@ -36,4 +36,4 @@ kernelwitness-bench = "kw.server:main"
 include = ["kw*"]
 
 [tool.setuptools.package-data]
-kw = ["ui_dist/*", "ui_dist/assets/*", "specs/*.py"]
+kw = ["ui_dist/*", "ui_dist/assets/*", "specs/*.py", "docker/Dockerfile"]

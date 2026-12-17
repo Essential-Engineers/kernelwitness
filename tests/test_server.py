@@ -85,7 +85,7 @@ def test_start_run_validates_input(runs):
 
 
 def test_live_run_needs_a_configured_model(runs, monkeypatch):
-    monkeypatch.setattr(SV, "ROOT", runs)  # no .env here
+    monkeypatch.setenv("KW_HOME", str(runs))  # no .env here
     for k in ("KW_API_KEY", "KW_BASE_URL", "KW_MODEL", "AGNES_API_KEY", "AGNES_BASE_URL", "AGNES_MODEL"):
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(SV.BenchError) as e:

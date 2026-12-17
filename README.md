@@ -43,11 +43,21 @@ On a labelled corpus of 96 kernels, the audit accepts **0 of 67** bad kernels (p
 git clone https://github.com/Essential-Engineers/kernelwitness.git
 cd kernelwitness
 make setup                                           # .venv with torch 2.6.0+cu124, triton 3.2.0, liger-kernel 0.8.6
-docker build -t kernelwitness-sandbox:0.1 docker     # the sandbox image every candidate runs in
+make sandbox                                         # the sandbox image every candidate runs in
 make test-fast                                       # unit tests, no GPU or network
 ```
 
 `make corpus` runs the full verifier regression on the GPU. It takes a while.
+
+**As a package.** To use KernelWitness without a checkout, install it into any Python 3.10+ environment. The host side needs no torch; kernels run inside the sandbox image, which has its own pinned torch and Triton.
+
+```bash
+pip install git+https://github.com/Essential-Engineers/kernelwitness.git
+python -m kw.sandbox build      # builds the sandbox image from the Dockerfile shipped in the package
+python -m kw.audit --spec softmax my_kernel.py
+```
+
+Runs, recordings and `.env` live in `KW_HOME` if it is set, otherwise in the current directory (in a checkout: the repo root).
 
 ## Quick start: audit a kernel file
 
@@ -191,8 +201,9 @@ Each one, with the planned fix, is in [ROADMAP.md](ROADMAP.md).
 |---|---|
 | `kw/audit/` | Static policy, runtime guards, correctness comparison, the in-sandbox worker, `python -m kw.audit` |
 | `kw/spec.py`, `kw/specs/` | Op spec format, case generation (development and held-out), the 15 built-in ops |
-| `kw/sandbox.py`, `docker/` | Container isolation for every candidate |
+| `kw/sandbox.py`, `kw/docker/` | Container isolation for every candidate |
 | `kw/measure.py`, `kw/perf.py` | Timing, and the performance-repair loop |
+| `kw/paths.py` | Where runs and `.env` live (`KW_HOME`) |
 | `kw/llm.py`, `kw/prompts.py`, `kw/orchestrator.py` | Model client (OpenAI-compatible, record/replay), prompts, the generate-audit-repair loop |
 | `kw/report.py`, `kw/export.py` | Witness reports, and export to a `torch.library.custom_op` module |
 | `kw/server.py`, `web/`, `kw/ui_dist/` | Review bench backend, frontend source, built frontend |

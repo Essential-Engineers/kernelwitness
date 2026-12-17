@@ -25,11 +25,13 @@ from kw import llm as L
 from kw import report as R
 from kw import sandbox as SB
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-RUNS = ROOT / "runs"
-SPECS = ROOT / "kw" / "specs"
+from kw import paths
+
+ROOT = paths.import_root()  # cwd for subprocesses
+RUNS = paths.runs()
+SPECS = paths.PKG / "specs"
 DIST = pathlib.Path(__file__).resolve().parent / "ui_dist"
-PY = str(ROOT / ".venv" / "bin" / "python") if (ROOT / ".venv" / "bin" / "python").exists() else sys.executable
+PY = paths.python()
 UI_PREFIXES = ("ui-",)
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 TRIAL, ATTEMPT = re.compile(r"^t\d{1,3}$"), re.compile(r"^a\d{1,3}$")
@@ -107,7 +109,7 @@ def recording_dir(d):
 
 
 def status():
-    L.load_env(ROOT / ".env")
+    L.load_env(paths.env_file())
     ready = bool(L.env("API_KEY") and L.env("BASE_URL") and L.env("MODEL"))
     try:
         gpu = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,

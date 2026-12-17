@@ -17,7 +17,9 @@ import sys
 import tempfile
 import uuid
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from kw import paths
+
+ROOT = paths.import_root()  # cwd for worker subprocesses
 IMAGE = os.environ.get("KW_SANDBOX_IMAGE", "kernelwitness-sandbox:0.1")
 # v4.5: a kernel is verified only if it passes DRAWS independent held-out draws. Each extra draw is a separate
 # sandbox run (own timeout) and runs only after a PASS. draws=1 reproduces verifier v4.4.
@@ -34,7 +36,7 @@ def docker_available():
 
 
 def _docker_cmd(name, spec_ref, cand, outdir, gpu="0", extra_args=()):
-    mounts = ["-v", f"{ROOT / 'kw'}:/kw/kw:ro", "-v", f"{cand}:/in/candidate.py:ro", "-v", f"{outdir}:/out"]
+    mounts = ["-v", f"{paths.PKG}:/kw/kw:ro", "-v", f"{cand}:/in/candidate.py:ro", "-v", f"{outdir}:/out"]
     spec_arg = spec_ref
     p = pathlib.Path(str(spec_ref))
     if p.suffix == ".py" and p.exists():
@@ -185,3 +187,20 @@ def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra
                 break
     pathlib.Path(out_json).write_text(json.dumps(res, indent=1, default=str))
     return res
+
+
+def build_image(tag=None):
+    """Build the sandbox image from the Dockerfile shipped in the package (kw/docker/Dockerfile)."""
+    tag = tag or IMAGE
+    return subprocess.run(["docker", "build", "-t", tag, str(paths.PKG / "docker")]).returncode
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m kw.sandbox")
+    ap.add_argument("command", choices=["build", "check"], help="build the sandbox image, or check that it exists")
+    a = ap.parse_args()
+    if a.command == "build":
+        sys.exit(build_image())
+    print(f"{IMAGE}: {'found' if docker_available() else 'missing, run: python -m kw.sandbox build'}")
+    sys.exit(0 if docker_available() else 1)

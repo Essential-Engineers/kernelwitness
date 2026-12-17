@@ -15,7 +15,7 @@ You need the [requirements](README.md#requirements) from the README.
 
 ```bash
 make setup
-docker build -t kernelwitness-sandbox:0.1 docker
+make sandbox
 make test-fast          # no GPU, no network: run before every commit
 make test-gpu           # correctness tests on the GPU
 make corpus             # full verifier regression (GPU, slow): run for any change under kw/audit, kw/spec.py, kw/sandbox.py

@@ -22,7 +22,7 @@ def main():
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
-        sys.exit(f"sandbox image {SB.IMAGE} not found: build it with `docker build -t {SB.IMAGE} docker`")
+        sys.exit(f"sandbox image {SB.IMAGE} not found: build it with `python -m kw.sandbox build`")
     extra = ("--acceptance-seed", str(a.acceptance_seed)) if a.acceptance_seed is not None else ()
     res = SB.audit(a.spec, pathlib.Path(a.candidate), pathlib.Path(a.out), sandbox=docker, extra_worker_args=extra,
                    draws=a.draws)

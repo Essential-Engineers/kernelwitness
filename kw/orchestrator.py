@@ -25,7 +25,9 @@ from kw import report as R
 from kw import sandbox as SB
 from kw import spec as S
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from kw import paths
+
+ROOT = paths.import_root()
 
 
 def versions(python):
@@ -139,13 +141,13 @@ def main():
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
-        sys.exit(f"sandbox image {SB.IMAGE} not found: build it with `docker build -t {SB.IMAGE} docker`, "
+        sys.exit(f"sandbox image {SB.IMAGE} not found: build it with `python -m kw.sandbox build`, "
                  "or pass --no-docker for an unsandboxed dev run")
     if not docker:
         print("\033[31mWARNING: candidates run UNSANDBOXED (--no-docker). Results are labelled 'unsandboxed'.\033[0m")
 
-    A.load_env(ROOT / ".env")
-    rundir = pathlib.Path(a.run or ROOT / "runs" / time.strftime("run-%Y%m%d-%H%M%S"))
+    A.load_env(paths.env_file())
+    rundir = pathlib.Path(a.run or paths.runs() / time.strftime("run-%Y%m%d-%H%M%S"))
     rundir.mkdir(parents=True, exist_ok=True)
     rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "recording"
     client = A.LLMClient(mode=a.mode, record_dir=rec)

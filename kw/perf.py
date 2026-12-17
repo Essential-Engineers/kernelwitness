@@ -35,7 +35,9 @@ from kw import sandbox as SB
 from kw import spec as S
 from kw.orchestrator import versions
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from kw import paths
+
+ROOT = paths.import_root()
 REGRESSION_FLOOR = 0.95
 
 PERF_FACTS = ("Facts: this op is memory-bound, so its speed limit is DRAM bandwidth (960 GB/s on this GPU); "
@@ -284,7 +286,7 @@ def main():
     a = ap.parse_args()
     if not SB.docker_available():
         sys.exit(f"sandbox image {SB.IMAGE} not found")
-    A.load_env(ROOT / ".env")
+    A.load_env(paths.env_file())
     rundir = pathlib.Path(a.run)
     rundir.mkdir(parents=True, exist_ok=True)
     rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "recording"
