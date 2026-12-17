@@ -1,4 +1,4 @@
-"""T-SPEC-1 / T-SPEC-2: built-in specs load and generate every grid point; malformed specs are rejected."""
+"""Built-in specs load and generate every grid point; malformed specs are rejected."""
 import pytest
 import torch
 

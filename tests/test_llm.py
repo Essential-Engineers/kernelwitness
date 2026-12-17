@@ -1,4 +1,4 @@
-"""T-AGN-*: model client policy with a fake transport and a fake clock (no network)."""
+"""Model client policy with a fake transport and a fake clock (no network)."""
 import json
 import socket
 
@@ -57,14 +57,14 @@ def client(responses, **kw):
 MSG = [{"role": "user", "content": "hi"}]
 
 
-def test_pacing_one_in_flight(monkeypatch):  # T-AGN-1
+def test_pacing_one_in_flight(monkeypatch):
     c, clk, tr = client([ok() for _ in range(4)], rpm=6)
     for i in range(4):
         c.chat(MSG, tag=f"t{i}")
     assert clk.sleeps == [10.0, 10.0, 10.0]  # 6 RPM = one start every 10 s
 
 
-def test_429_waits_then_succeeds():  # T-AGN-2
+def test_429_waits_then_succeeds():
     c, clk, tr = client([(429, {"error": "rate"}), (429, {"error": "rate"}), ok()], rpm=0)
     r = c.chat(MSG, tag="a")
     assert [x["status"] for x in r["retries"]] == [429, 429]
@@ -73,7 +73,7 @@ def test_429_waits_then_succeeds():  # T-AGN-2
 
 
 @pytest.mark.parametrize("code", [402, 403, 400, 401])
-def test_fatal_codes_not_retried(code):  # T-AGN-3
+def test_fatal_codes_not_retried(code):
     c, clk, tr = client([(code, {"error": "x"})], rpm=0)
     with pytest.raises(A.LLMFatal) as e:
         c.chat(MSG, tag="a")
@@ -82,14 +82,14 @@ def test_fatal_codes_not_retried(code):  # T-AGN-3
         assert "may not use this model" in str(e.value)
 
 
-def test_503_exhausts_to_unavailable():  # T-AGN-4
+def test_503_exhausts_to_unavailable():
     c, clk, tr = client([(503, "busy")] * 4, rpm=0, max_retries=3)
     with pytest.raises(A.LLMUnavailable):
         c.chat(MSG, tag="a")
     assert clk.sleeps == [1.0, 2.0, 4.0]
 
 
-def test_network_errors_retried():  # T-AGN-5
+def test_network_errors_retried():
     c, clk, tr = client([socket.timeout("t"), ConnectionResetError("r"), ok()], rpm=0)
     r = c.chat(MSG, tag="a")
     assert len(r["retries"]) == 2
@@ -100,7 +100,7 @@ def test_network_errors_retried():  # T-AGN-5
     ({"choices": [{"message": {"content": "```python\ndef kernel_fn(x):"}, "finish_reason": "length"}]}, "length"),
     ({"choices": []}, None),
 ])
-def test_odd_bodies_do_not_crash(payload, finish):  # T-AGN-6
+def test_odd_bodies_do_not_crash(payload, finish):
     c, clk, tr = client([(200, payload)], rpm=0)
     r = c.chat(MSG, tag="a")
     assert r["finish_reason"] == finish
@@ -112,21 +112,23 @@ def test_non_json_200_is_retried():
     assert c.chat(MSG, tag="a")["tokens_in"] == 100
 
 
-def test_ledger_and_thinking_flag(monkeypatch):  # T-AGN-7, FR-25
+def test_ledger_and_thinking_flag(monkeypatch):
     monkeypatch.setenv("KW_PRICE_IN_PER_M", "0.05")
     monkeypatch.setenv("KW_PRICE_OUT_PER_M", "0.15")
-    c, clk, tr = client([ok(tin=1000, tout=2000), ok()], rpm=0)
-    c.chat(MSG, tag="a", thinking=False)
-    assert "chat_template_kwargs" not in tr.calls[0]["body"]  # plain OpenAI request unless thinking is asked for
+    c, clk, tr = client([ok(tin=1000, tout=2000), ok(), ok()], rpm=0)
+    c.chat(MSG, tag="a")
+    assert "chat_template_kwargs" not in tr.calls[0]["body"]  # plain OpenAI request unless asked
     c.chat(MSG, tag="b", thinking=True)
     assert tr.calls[1]["body"]["chat_template_kwargs"] == {"enable_thinking": True}
+    c.chat(MSG, tag="c", thinking=False)
+    assert tr.calls[2]["body"]["chat_template_kwargs"] == {"enable_thinking": False}
     e = c.ledger[0]
     assert (e["tokens_in"], e["tokens_out"]) == (1000, 2000)
     assert e["cost_usd_list_price"] == pytest.approx(1000 / 1e6 * 0.05 + 2000 / 1e6 * 0.15)
     assert "test-key-not-real" not in json.dumps(c.ledger)
 
 
-def test_record_then_replay_offline(tmp_path, monkeypatch):  # T-AGN-8
+def test_record_then_replay_offline(tmp_path, monkeypatch):
     c, clk, tr = client([ok(content="```python\ndef kernel_fn(x):\n    return 1\n```")], rpm=0, mode="record",
                         record_dir=tmp_path)
     live = c.chat(MSG, tag="softmax/t0/a0")
@@ -172,5 +174,5 @@ def test_replay_finds_recordings_made_with_the_old_thinking_flag(tmp_path):
     key = A.request_key("softmax/t0/a0", body)
     (tmp_path / f"{key}.json").write_text(json.dumps({"tag": "softmax/t0/a0", "request": body,
                                                        "response": ok(content="old")[1]}))
-    r = A.LLMClient(mode="replay", record_dir=tmp_path).chat(MSG, tag="softmax/t0/a0", thinking=False)
+    r = A.LLMClient(mode="replay", record_dir=tmp_path).chat(MSG, tag="softmax/t0/a0")
     assert r["content"] == "old" and r["key"] == key

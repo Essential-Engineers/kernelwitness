@@ -1,4 +1,4 @@
-"""T-UNIT-5 and the leakage rule (T-LOOP-3) for feedback."""
+"""Prompt construction and the leakage rule for feedback."""
 from kw import prompts as P
 
 CODE = "import torch\n\ndef kernel_fn(x):\n    return x\n"

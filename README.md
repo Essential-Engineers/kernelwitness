@@ -83,7 +83,7 @@ cp .env.example .env          # set KW_API_KEY, KW_BASE_URL, KW_MODEL; .env is g
 | `KW_RPM` | Client-side pacing in requests per minute (default 6). |
 | `KW_PRICE_IN_PER_M`, `KW_PRICE_OUT_PER_M` | USD per million tokens, for the cost column (default 0). |
 
-The older `AGNES_*` names are still read as fallbacks. `--thinking` sends `chat_template_kwargs.enable_thinking`, which vLLM and SGLang understand. Without the flag, requests are plain OpenAI.
+The older `AGNES_*` names are still read as fallbacks. `--thinking on|off` also sends `chat_template_kwargs.enable_thinking`, which vLLM and SGLang understand (Qwen3-style models think by default, which can use up the token budget; `off` stops that). Without the flag, requests are plain OpenAI. The published results used `--thinking off`.
 
 Each trial is one first attempt plus up to `--repairs` repairs (default 4). Every attempt is stored under `runs/<id>/<op>/t<trial>/a<k>/`: the prompt, the reply, the candidate and its audit. Runs can be resumed: re-run the same command with the same `--run` to continue.
 
@@ -92,6 +92,8 @@ Each trial is one first attempt plus up to `--repairs` repairs (default 4). Ever
 ```bash
 .venv/bin/python -m kw.orchestrator --spec softmax --mode replay --replay-from runs/softmax-1/recording --run runs/softmax-1-replay
 ```
+
+Replay is exact while the audit gives the same feedback as when the session was recorded. Repair prompts name the held-out groups that failed, and held-out cases are drawn fresh, so a recorded repair can stop matching; the run then stops with `no recorded response`. To pin the draw, pass `--acceptance-seed` with the seed in the recorded attempt's `audit.json` (same verifier version).
 
 **Retries.** Calls are paced one at a time. On a 429 the client waits 60 s and then backs off. On a 5xx or a network error it backs off 1, 2, 4, 8 s. A 402 (quota) or 403 (model not permitted) stops with a clear message. When retries run out, the run pauses and can be resumed.
 

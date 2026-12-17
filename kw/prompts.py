@@ -1,6 +1,6 @@
 """Prompts sent to the model, code extraction from replies, and audit feedback.
 
-Leakage rule (FR-11): feedback may quote development cases (shape, dtype, distribution, layout, seed) but
+Leakage rule: feedback may quote development cases (shape, dtype, distribution, layout, seed) but
 never acceptance cases. If only acceptance fails, the model is told which kind of input breaks the kernel
 (shapes, value ranges, layout, dtype), never the values, shapes or seeds.
 """

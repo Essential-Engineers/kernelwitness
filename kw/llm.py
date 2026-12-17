@@ -179,18 +179,20 @@ class LLMClient:
         payload, _ = self._call("GET", "/models", None)
         return sorted(m.get("id", "") for m in payload.get("data", []))
 
-    def chat(self, messages, tag, max_tokens=8192, temperature=0.3, thinking=False):
+    def chat(self, messages, tag, max_tokens=8192, temperature=0.3, thinking=None):
         """tag identifies the call site (e.g. 'softmax/t0/a2') so identical prompts in different trials
-        are recorded separately. Returns a dict with content, usage, latency and retry info."""
+        are recorded separately. thinking=None sends a plain OpenAI request; True/False also sends
+        chat_template_kwargs.enable_thinking (vLLM/SGLang chat-template switch, e.g. for Qwen3-style models).
+        Returns a dict with content, usage, latency and retry info."""
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
-        if thinking:  # vLLM/SGLang chat-template switch; plain OpenAI-compatible servers never see it by default
-            body["chat_template_kwargs"] = {"enable_thinking": True}
+        if thinking is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
         key = request_key(tag, body)
         rec_path = self.record_dir / f"{key}.json" if self.record_dir else None
         t0 = time.time()
         if self.mode == "replay":
-            if not rec_path.exists() and not thinking:
-                # recordings made before 0.3 always sent enable_thinking=False
+            if not rec_path.exists() and thinking is None:
+                # recordings made by kernelwitness 0.2 always sent enable_thinking=False
                 old = request_key(tag, {**body, "chat_template_kwargs": {"enable_thinking": False}})
                 if (self.record_dir / f"{old}.json").exists():
                     key, rec_path = old, self.record_dir / f"{old}.json"

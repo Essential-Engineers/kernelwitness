@@ -1,4 +1,4 @@
-"""KernelWitness review bench: a local web app over the generate -> audit -> repair loop (FR-61, FR-63, FR-16).
+"""KernelWitness review bench: a local web app over the generate -> audit -> repair loop.
 
 run:  python -m kw.server [--port 8765]        then open http://127.0.0.1:8765
       (make ui does the same; make ui-build rebuilds the frontend in web/ into kw/ui_dist/)

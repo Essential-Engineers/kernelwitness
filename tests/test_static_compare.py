@@ -1,4 +1,4 @@
-"""T-UNIT-1..4: static scan and numerical comparison."""
+"""Static scan and numerical comparison."""
 import pytest
 import torch
 

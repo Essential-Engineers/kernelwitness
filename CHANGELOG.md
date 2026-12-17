@@ -11,9 +11,13 @@ All notable changes to this project are listed here. Verifier versions (`v4.4`, 
 
 ### Changed
 - The model client works with any OpenAI-compatible endpoint: `kw/agnes.py` is now `kw/llm.py` (`LLMClient`), configured with `KW_API_KEY`, `KW_BASE_URL` and `KW_MODEL`. The older `AGNES_*` variables are still read. The base URL and model have no built-in default.
-- Requests no longer send `chat_template_kwargs` unless `--thinking` is given. Recordings made earlier still replay.
+- `--thinking` is now `--thinking on|off` (orchestrator and perf repair). Without it, requests are plain OpenAI and send no `chat_template_kwargs`; `off` reproduces the published runs. Recordings made earlier still replay.
+- A replay that no longer matches its recording stops with a clear message instead of a traceback.
 - New runs save recordings to `runs/<id>/recording/` (older runs used `runs/<id>/agnes/`, which the bench still finds). Reason codes `agnes:no_code` and `agnes:repeated_code` are now `model:no_code` and `model:repeated_code`.
 - Bench API: `status.agnes_key` is now `status.llm_ready`; the run summary field `agnes` is now `model_calls`; the witness field `agnes` is now `generator`.
+
+### Fixed
+- `tests/test_sandbox.py::test_process_crash_fails_only_that_attempt` probed a crash with `getattr`, which the static policy has rejected since v3; it now uses an allowed out-of-bounds store and checks for `integrity:cuda_crash`.
 
 ### Removed
 - The shipped demo recording and `make demo`. Replay works with any recording from an earlier run.

@@ -1,4 +1,4 @@
-"""Export an approved, verified kernel as a drop-in PyTorch op (FR-62).
+"""Export an approved, verified kernel as a drop-in PyTorch op.
 
 usage: python -m kw.export runs/<id>/<op>/t<k>/a<k> [--out kw_ops]
 writes kw_ops/<op>.py (the kernel + a torch.library.custom_op registration + a fake impl for torch.compile)

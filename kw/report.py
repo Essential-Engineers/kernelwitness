@@ -1,4 +1,4 @@
-"""Witness report (FR-60): everything that was checked about one candidate, as JSON + a self-contained HTML page.
+"""Witness report: everything that was checked about one candidate, as JSON + a self-contained HTML page.
 
 usage: python -m kw.report runs/<id>/<op>/t<trial>/a<k>   -> writes witness.json and witness.html there
 """

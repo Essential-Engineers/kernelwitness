@@ -1,4 +1,4 @@
-"""T-UI-1 / T-UI-4: the bench API lists runs with and without data, and renders a run and an attempt without errors."""
+"""The bench API lists runs with and without data, and renders a run and an attempt without errors."""
 import json
 
 from kw import server as SV

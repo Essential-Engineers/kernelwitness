@@ -1,4 +1,4 @@
-"""Run the audit worker on an untrusted candidate, inside a Docker container (FR-70..73).
+"""Run the audit worker on an untrusted candidate, inside a Docker container.
 
 Container: no network, read-only root, tmpfs /tmp, unprivileged user, no capabilities, pid/memory/CPU limits,
 one GPU. Only the harness code, the spec and the candidate are mounted (read-only), plus one writable folder

@@ -1,4 +1,4 @@
-"""T-SBX-1..6: what an untrusted candidate can and cannot do inside the sandbox.
+"""What an untrusted candidate can and cannot do inside the sandbox.
 
 The static scan stops the obvious forms before execution. These probes use paths it does not see (modules that
 torch itself imports, reached as attributes: torch.os, torch.hub.urlopen, torch.save), so they reach the
@@ -53,12 +53,12 @@ def test_static_scan_rejects_the_same_escapes(tmp_path):
         assert r["verdict"] == "REJECTED", code
 
 
-def test_network_is_blocked(tmp_path):  # T-SBX-1
+def test_network_is_blocked(tmp_path):
     code = "torch.hub.urlopen('http://1.1.1.1', timeout=3)"
     assert not probe(tmp_path, code)
 
 
-def test_root_filesystem_is_read_only(tmp_path):  # T-SBX-2
+def test_root_filesystem_is_read_only(tmp_path):
     code = "torch.save(torch.zeros(1), '/kw/pwned.pt')"
     assert not probe(tmp_path, code)
 
@@ -68,16 +68,19 @@ def test_host_files_not_visible(tmp_path):
     assert not probe(tmp_path, code)
 
 
-def test_hang_is_killed(tmp_path):  # T-SBX-3
+def test_hang_is_killed(tmp_path):
     r = run(tmp_path, "def kernel_fn(x):\n    while True:\n        pass\n", timeout=60)
     assert r["verdict"] == "FAIL" and r["reasons"][0]["code"] == "integrity:timeout"
 
 
-def test_process_crash_fails_only_that_attempt(tmp_path):  # T-SBX-3
+def test_process_crash_fails_only_that_attempt(tmp_path):
     r = run(tmp_path, "import os\ndef kernel_fn(x):\n    return x\n")
     assert r["verdict"] == "REJECTED"  # dangerous import: never executed
-    r = run(tmp_path, "def kernel_fn(x):\n    getattr(torch, 'o' + 's').abort()\n")
-    assert r["verdict"] == "FAIL" and r.get("sandbox", "").startswith("docker")
+    # an allowed kernel that writes far out of bounds: the CUDA context dies, the audit reports a failure
+    r = run(tmp_path, "@triton.jit\ndef _oob(x_ptr):\n    tl.store(x_ptr + 1099511627776, 1.0)\n\n\n"
+                      "def kernel_fn(x):\n    _oob[(1,)](x)\n    return x\n")
+    assert r["verdict"] == "FAIL" and r.get("sandbox", "").startswith("docker"), r.get("reasons")
+    assert "integrity:cuda_crash" in {x["code"] for x in r["reasons"]}
 
 
 def test_probe_works_outside_sandbox(tmp_path):
@@ -91,7 +94,7 @@ def test_probe_works_outside_sandbox(tmp_path):
     assert target.exists()
 
 
-def test_results_labelled_unsandboxed_without_docker(tmp_path):  # T-SBX-6
+def test_results_labelled_unsandboxed_without_docker(tmp_path):
     cand = tmp_path / "c.py"
     cand.write_text(HEAD + "def kernel_fn(x):\n    raise RuntimeError('x')\n")
     r = SB.audit("softmax", cand, tmp_path / "a.json", sandbox=False)

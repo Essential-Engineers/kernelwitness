@@ -1,4 +1,4 @@
-"""Honest timing of a verified candidate vs baselines (FR-50..55). Run only on an idle GPU.
+"""Honest timing of a verified candidate vs baselines. Run only on an idle GPU.
 
 usage: python -m kw.measure <attempt_dir> [--allow-contended] [--configs default|quick] [--no-docker]
 writes <attempt_dir>/timing.json

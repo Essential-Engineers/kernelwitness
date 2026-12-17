@@ -1,4 +1,4 @@
-"""T-EXP-1: an exported op passes torch.library.opcheck and matches eager under torch.compile(fullgraph=True)."""
+"""An exported op passes torch.library.opcheck and matches eager under torch.compile(fullgraph=True)."""
 import importlib.util
 import json
 import shutil

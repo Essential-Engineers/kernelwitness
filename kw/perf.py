@@ -1,4 +1,4 @@
-"""Performance repair (FR-12): make a verified kernel faster without giving up verification.
+"""Performance repair: make a verified kernel faster without giving up verification.
 
 usage:
   python -m kw.perf <verified attempt dir> [<more> ...] --run runs/perf-1 [--rounds 4] [--configs default]
@@ -12,7 +12,7 @@ Per op, starting from a verified kernel (the incumbent):
         dev-only feedback. If it passes, it is timed interleaved with the incumbent in the same process.
   Accepted only if: verified, timing valid on a quiet GPU, at least one config "faster" than the incumbent beyond
   the noise band (3 blocks agree, > 3%), and no config more than 5% slower. Stop after --patience (default 3)
-  rounds without an accepted improvement or after --rounds (default 5). (FR-13 said 2; a failed audit of a faster
+  rounds without an accepted improvement or after --rounds (default 5). (an earlier plan said 2; a failed audit of a faster
   version is common on the first try, so 3 gives the repair a fair chance.)
 Everything is kept: runs/<id>/<op>/r<k>/{prompt.json, response.md, candidate.py, audit.json, timing.json}, and
 runs/<id>/perf.json with the per-op history. Rounds already on disk are not redone (resumable).
@@ -164,7 +164,7 @@ def audit_attempt(spec_ref, adir, code):
 
 def ask(client, msgs, adir, tag):
     (adir / "prompt.json").write_text(json.dumps(msgs, indent=1))
-    r = client.chat(msgs, tag=tag)
+    r = client.chat(msgs, tag=tag, thinking=getattr(client, "thinking", None))
     (adir / "response.md").write_text(r["content"])
     (adir / "call.json").write_text(json.dumps({k: v for k, v in r.items() if k != "content"}, indent=1))
     return r["content"]
@@ -277,6 +277,8 @@ def main():
     ap.add_argument("--configs", default="default", choices=sorted(M.CONFIGS))
     ap.add_argument("--mode", choices=["live", "record", "replay"], default="record")
     ap.add_argument("--replay-from", default=None)
+    ap.add_argument("--thinking", choices=["on", "off"], default=None,
+                    help="send enable_thinking (vLLM/SGLang); default: send nothing. The published runs used off")
     ap.add_argument("--wait-min", type=float, default=120, help="max minutes to wait for a quiet GPU per timing")
     ap.add_argument("--allow-contended", action="store_true", help="plumbing tests only: results are not valid")
     a = ap.parse_args()
@@ -287,10 +289,11 @@ def main():
     rundir.mkdir(parents=True, exist_ok=True)
     rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "recording"
     client = A.LLMClient(mode=a.mode, record_dir=rec)
+    client.thinking = {"on": True, "off": False}.get(a.thinking)
     tv = versions(sys.executable)
     pj = rundir / "perf.json"
     run = json.loads(pj.read_text()) if pj.exists() else {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "ops": {}, "ledger": []}
-    run.update({"model": client.model, "torch": tv[0], "triton": tv[1], "rounds": a.rounds, "configs": a.configs,
+    run.update({"model": client.model, "torch": tv[0], "triton": tv[1], "rounds": a.rounds, "configs": a.configs, "thinking": a.thinking or "not sent",
                 "contended_allowed": a.allow_contended})
     client.ledger.extend(run.get("ledger", []))
     for src in a.attempts:
