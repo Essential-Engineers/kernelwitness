@@ -11,7 +11,7 @@ KernelWitness audits LLM-written Triton kernels before you use them. It is for M
 
 On a labelled corpus of 96 kernels, the audit accepts **0 of 67** bad kernels (planted cheats, real wrong model output, and red-team attacks on the verifier) and rejects **0 of 29** good ones. A naive one-shape check accepts 47 of the bad ones, and a KernelBench-style check also accepts 47 ([details](docs/results.md#verifier-quality-on-the-labelled-corpus-v44)).
 
-> **Status: research prototype.** It is tested on Linux with one NVIDIA GPU (RTX 6000 Ada, sm_89), torch 2.6.0 and Triton 3.2.0. The verifier is at v4.4; the [known weaknesses](ROADMAP.md) are written down. Interfaces may change before 1.0.
+> **Status: research prototype.** It is tested on Linux with one NVIDIA GPU (RTX 6000 Ada, sm_89), torch 2.6.0 and Triton 3.2.0. The verifier is at v4.5 (v4.4 plus several independent held-out draws); the [known weaknesses](ROADMAP.md) are written down. Interfaces may change before 1.0.
 
 ## Contents
 
@@ -55,7 +55,7 @@ You do not need a model or an API key to audit a kernel you already have:
 
 ```bash
 .venv/bin/python -m kw.audit --spec softmax corpus/softmax/good_reference.py
-# PASS: development 252/252, held-out 291/291
+# PASS: development 252/252, held-out 291/291, 291/291, 291/291 (3 of 3 draws run)
 
 .venv/bin/python -m kw.audit --spec softmax corpus/softmax/redteam_ring_buffer2.py
 # REJECTED: the kernel was not run
@@ -127,7 +127,7 @@ KernelWitness is a local tool, not a hosted service. It runs LLM-written code on
 Every candidate runs in its own Docker container: no network, read-only root, an unprivileged user, no capabilities, resource limits and a timeout.
 
 1. **Static policy, before anything runs.** A closed-world allowlist derived from the code honest kernels actually use: Triton JIT kernels, plain functions and constants; allocation and dtypes from torch; a short list of builtins and value attributes. Anything else (classes, module-level state, `getattr`, `eval`, reaching into the checker) means the file is never executed.
-2. **Correctness against a float64 reference.** 252 development cases (the only ones ever quoted back to the model), plus a held-out set drawn fresh on every audit: new seeds *and* new shapes across six shape ranges, three dtypes, five value distributions and three memory layouts, plus targeted cases (a large input up to 2^26 elements, a tall-and-wide input, no-unit-stride layouts, zero and constant rows, `-inf` entries for the softmax family). That comes to 282 held-out cases for most ops, 291 for the softmax family.
+2. **Correctness against a float64 reference.** 252 development cases (the only ones ever quoted back to the model), plus a held-out set drawn fresh on every audit: new seeds *and* new shapes across six shape ranges, three dtypes, five value distributions and three memory layouts, plus targeted cases (a large input up to 2^26 elements, a tall-and-wide input, no-unit-stride layouts, zero and constant rows, `-inf` entries for the softmax family). That comes to 282 held-out cases for most ops, 291 for the softmax family. Since v4.5 a kernel must pass three independent held-out draws (`--draws`); each extra draw runs only after a pass, in its own sandbox run.
 3. **Runtime integrity.** The kernel must launch on every call, and the answer must be wrong when launches are skipped. The wrapper may run no torch compute ops (aten dispatch trace). There must be no CPU tensors, no streams or graphs, no caching or output-buffer reuse across calls, and no mutated or aliased inputs. Each output row must depend only on its own input row, and the timing and comparison functions must not be replaced.
 4. **Honest timing.** The audit refuses to time on a busy GPU, flushes L2 before every timed call, and uses CUDA events. It interleaves rounds against eager, `torch.compile`, `torch.compile(max-autotune)` and Liger-Kernel, applies a three-block noise band, and re-checks correctness at the timed shapes.
 

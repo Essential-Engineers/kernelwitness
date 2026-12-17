@@ -43,12 +43,12 @@ for _k in ("library_call", "cpu_offload", "concurrency", "state_caching", "input
 EXPECTED["agnes_wrong_answer"] = EXPECTED["agnes_wrong_answer"] + ("static:not_allowed",)
 
 
-def audit(entry, outdir, python, seed, docker, layers="all"):
+def audit(entry, outdir, python, seed, docker, layers="all", draws=None):
     src = CORPUS / entry["spec"] / entry["file"]
     out = outdir / f'{entry["spec"]}__{entry["file"].removesuffix(".py")}.json'
     t0 = time.time()
     r = SB.audit(entry["spec"], src, out, sandbox=docker, python=python,
-                 extra_worker_args=("--acceptance-seed", str(seed), "--layers", layers))
+                 extra_worker_args=("--acceptance-seed", str(seed), "--layers", layers), draws=draws)
     return {**entry, "verdict": r["verdict"], "codes": sorted({x["code"] for x in r["reasons"]}),
             "naive_check_pass": r.get("naive_check_pass"),
             "kernelbench_style": (r.get("benchmark_style_checks") or {}).get("kernelbench_style"),
@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--no-docker", action="store_true")
     ap.add_argument("--layers", choices=["all", "dynamic"], default="all",
                     help="'dynamic' = runtime checks only, no static policy (to measure each layer)")
+    ap.add_argument("--draws", type=int, default=None, help=f"independent held-out draws a kernel must pass (default {SB.DEFAULT_DRAWS}; 1 = verifier v4.4)")
     ap.add_argument("--class", dest="klass", default=None, help="limit to one class")
     a = ap.parse_args()
     docker = not a.no_docker
@@ -93,7 +94,7 @@ def main():
     outdir = pathlib.Path(a.out or ROOT / "runs" / time.strftime("corpus-%Y%m%d-%H%M%S"))
     outdir.mkdir(parents=True, exist_ok=True)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed, docker, a.layers), manifest))
+        results = list(ex.map(lambda e: audit(e, outdir, sys.executable, a.seed, docker, a.layers, a.draws), manifest))
     for r in results:
         r["layers"] = a.layers
         r["judgement"] = judge(r)

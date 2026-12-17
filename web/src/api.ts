@@ -30,6 +30,7 @@ export interface Witness {
   generator: { model: string; attempt: string; trial: string; calls_in_trial: number; tokens_in: number; tokens_out: number; cost_usd_list_price: number; retries: number };
   correctness: { dev: { total: number; passed: number } | null; acceptance: { total: number; passed: number } | null };
   acceptance_seed: number | null; naive_check_pass: boolean | null;
+  verifier: string; draws: number; acceptance_draws: { draw: number; seed: number; verdict: string; passed: number | null; total: number | null }[];
   integrity: { check: string; ok: boolean; code: string }[];
   reasons: { code: string; msg: string }[];
   timing: { valid: boolean; gpu_condition: string; configs: TimingConfig[] } | null;

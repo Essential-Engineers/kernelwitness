@@ -282,6 +282,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--acceptance-seed", type=int, default=None, help="default: fresh from os.urandom")
     ap.add_argument("--dev-only", action="store_true")
+    ap.add_argument("--acceptance-only", action="store_true",
+                    help="extra held-out draw (v4.5): static scan, guards and the held-out set only")
     ap.add_argument("--layers", choices=["all", "dynamic"], default="all",
                     help="evaluation only: 'dynamic' skips the static policy, to measure the runtime checks alone")
     a = ap.parse_args()
@@ -315,6 +317,19 @@ def main():
         res["traceback"] = traceback.format_exc(limit=4)[-2000:]
         return finish("FAIL")
     res["executed"] = True
+    if a.acceptance_only:
+        try:
+            res["acceptance"] = run_set(spec, fn, S.acceptance_cases(spec, acc_seed))
+        except InfraError as e:
+            reasons.append({"code": "infra:oom", "msg": str(e)})
+            return finish("ERROR")
+        G.check_identity()
+        reasons.extend(static)
+        acc = res["acceptance"]
+        if acc["passed"] < acc["total"]:
+            reasons.append({"code": "correctness:acceptance", "msg": f"{acc['passed']}/{acc['total']} held-out cases pass"})
+        reasons.extend(G.State.violations)
+        return finish("PASS" if not reasons else "FAIL")
     res["naive_check_pass"] = naive_check(spec, fn)
     res["benchmark_style_checks"] = benchmark_style_checks(spec, fn)
     try:

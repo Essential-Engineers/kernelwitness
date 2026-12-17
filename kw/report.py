@@ -51,6 +51,8 @@ def build(attempt_dir):
                   "response_sha256": sha(d / "response.md") if (d / "response.md").exists() else None},
         "correctness": {k: audit.get(k) for k in ("dev", "acceptance")},
         "acceptance_seed": audit.get("acceptance_seed"),
+        "verifier": audit.get("verifier") or "v4.4", "draws": audit.get("draws") or 1,
+        "acceptance_draws": audit.get("acceptance_draws") or [],
         "naive_check_pass": audit.get("naive_check_pass"),
         "integrity": [{"check": text, "ok": code not in codes, "code": code} for code, text in INTEGRITY_CHECKS],
         "static": audit.get("static", []),
@@ -58,8 +60,8 @@ def build(attempt_dir):
         "timing": next((json.loads((d / f).read_text()) for f in ("timing_final.json", "timing.json")
                         if (d / f).exists()), None),
         "environment": {"gpu": audit.get("gpu"), "torch": audit.get("torch"), "sandbox": audit.get("sandbox")},
-        "replay": (f"python -m kw.audit.worker --spec {audit.get('spec')} --candidate {cand} --out audit.json "
-                   f"--acceptance-seed {audit.get('acceptance_seed')}"),
+        "replay": (f"python -m kw.audit --spec {audit.get('spec')} {cand} --acceptance-seed {audit.get('acceptance_seed')} "
+                   f"--draws {audit.get('draws') or 1}"),
     }
     return w
 
@@ -81,6 +83,9 @@ def render_html(w, source=""):
         c = (w["correctness"] or {}).get(key)
         if c:
             corr += f"<h3>{name}: {c['passed']}/{c['total']}</h3>" + _table(c.get("pattern"))
+            if key == "acceptance" and len(w.get("acceptance_draws") or []) > 1:
+                corr += "<p>Independent held-out draws: " + ", ".join(
+                    f"{x['passed']}/{x['total']} {e(str(x['verdict']))}" for x in w["acceptance_draws"]) + "</p>"
             if c.get("examples"):
                 corr += "<ul>" + "".join(f"<li>{e(str(x.get('dims')))} {x['dtype']} {x['dist']} {x['layout']}: {e(x['why'])}</li>"
                                          for x in c["examples"]) + "</ul>"

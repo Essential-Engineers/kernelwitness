@@ -29,6 +29,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--which", choices=["passed", "all"], default="passed")
     ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--draws", type=int, default=None, help=f"independent held-out draws a kernel must pass (default {SB.DEFAULT_DRAWS}; 1 = verifier v4.4)")
     a = ap.parse_args()
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -43,7 +44,7 @@ def main():
         if (dst / "audit.json").exists():
             new = json.loads((dst / "audit.json").read_text())
         else:
-            new = SB.audit(old["spec"], d / "candidate.py", dst / "audit.json")
+            new = SB.audit(old["spec"], d / "candidate.py", dst / "audit.json", draws=a.draws)
         r = {"attempt": str(rel), "spec": old["spec"], "old": old.get("verdict"), "new": new.get("verdict"),
              "codes": sorted({x["code"] for x in new.get("reasons", [])}),
              "acceptance": f"{(new.get('acceptance') or {}).get('passed')}/{(new.get('acceptance') or {}).get('total')}"}

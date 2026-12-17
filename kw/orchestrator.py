@@ -47,7 +47,7 @@ MINIMAL_FEEDBACK = "Your kernel failed the audit. Fix it and return the complete
 
 
 def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True,
-           hint="", feedback="full", acceptance_seed=None):
+           hint="", feedback="full", acceptance_seed=None, draws=None):
     """feedback="minimal" is the feedback ablation: same loop, but no audit evidence goes back to the model."""
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
@@ -84,7 +84,7 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
                 (adir / "candidate.py").write_text(code)
                 extra = ("--acceptance-seed", str(acceptance_seed)) if acceptance_seed is not None else ()
                 audit = SB.audit(spec_ref, adir / "candidate.py", audit_path, sandbox=docker, python=python,
-                                 extra_worker_args=extra)
+                                 extra_worker_args=extra, draws=draws)
             audit_path.write_text(json.dumps(audit, indent=1))
         if (adir / "candidate.py").exists():
             seen_code.add(hashlib.sha256((adir / "candidate.py").read_text().encode()).hexdigest())
@@ -133,6 +133,7 @@ def main():
                     help="minimal = feedback ablation: no audit evidence in repair prompts")
     ap.add_argument("--hint", default="", help="reviewer hint added to the first prompt (revise)")
     ap.add_argument("--first-trial", type=int, default=0, help="trial index to start at (revise adds a new trial)")
+    ap.add_argument("--draws", type=int, default=None, help=f"independent held-out draws a kernel must pass (default {SB.DEFAULT_DRAWS}; 1 = verifier v4.4)")
     ap.add_argument("--acceptance-seed", type=int, default=None,
                     help="regression only: fixed held-out seed (default: fresh per audit)")
     a = ap.parse_args()
@@ -156,7 +157,8 @@ def main():
            "torch": tv[0], "triton": tv[1], "repairs": a.repairs, "trials": a.trials, "thinking": a.thinking or "not sent",
            "plan_first": a.plan_first, "feedback": a.feedback, "sandbox": "docker" if docker else "unsandboxed", "ops": old.get("ops", {}),
            "hints": old.get("hints", []) + ([a.hint] if a.hint else []),
-           "acceptance_seed": a.acceptance_seed if a.acceptance_seed is not None else "fresh per audit"}
+           "acceptance_seed": a.acceptance_seed if a.acceptance_seed is not None else "fresh per audit",
+           "verifier": SB.VERIFIER if (a.draws or SB.DEFAULT_DRAWS) > 1 else "v4.4", "draws": a.draws or SB.DEFAULT_DRAWS}
     client.ledger.extend(old.get("ledger", []))
     t0 = time.time()
     for ref in a.spec:
@@ -167,11 +169,13 @@ def main():
             print(f"[{spec.name}] trial {t}")
             try:
                 res = run_op(client, spec, ref, rundir, t, a.repairs, python, tv, plan_first=a.plan_first, docker=docker,
-                             hint=a.hint, feedback=a.feedback, acceptance_seed=a.acceptance_seed)
+                             hint=a.hint, feedback=a.feedback, acceptance_seed=a.acceptance_seed,
+                             draws=a.draws)
             except A.LLMFatal as e:
                 (rundir / "run.json").write_text(json.dumps(run, indent=1))
                 hint = (" A recorded repair only replays if this audit gives the same feedback: pass the"
-                        " --acceptance-seed recorded in the attempt's audit.json." if a.mode == "replay" else "")
+                        " --acceptance-seed recorded in the attempt's audit.json, and --draws 1 for recordings"
+                        " made before verifier v4.5." if a.mode == "replay" else "")
                 sys.exit(f"stopping: {e}.{hint}")
             run["ops"][spec.name].append(res)
             run["ledger"] = client.ledger

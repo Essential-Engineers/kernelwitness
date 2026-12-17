@@ -4,6 +4,10 @@ All notable changes to this project are listed here. Verifier versions (`v4.4`, 
 
 ## [Unreleased]
 
+### Verifier v4.5
+- A kernel is verified only if it passes several independent held-out draws (`--draws`, default 3) instead of one. Extra draws run only after a pass, each in its own sandbox run; the first failing draw is reported and fed back to repair. Draw seeds derive from `acceptance_seed`. `--draws 1` reproduces v4.4. `audit.json` and the witness record `verifier`, `draws` and `acceptance_draws`.
+- The witness's reproduce command is now the sandboxed `python -m kw.audit ... --acceptance-seed S --draws N`.
+
 ### Added
 - Apache-2.0 license, contributing guide, code of conduct, security policy, issue and pull request templates, CI for the unit tests.
 - `python -m kw.audit --spec <op> <kernel.py>`: audit one kernel file in the sandbox, with an exit status usable in CI.
@@ -23,7 +27,6 @@ All notable changes to this project are listed here. Verifier versions (`v4.4`, 
 - The shipped demo recording and `make demo`. Replay works with any recording from an earlier run.
 - The early feasibility scripts (`gonogo/`).
 
-The verifier is unchanged in this release (v4.4).
 
 ## [0.2.0]
 

@@ -7,6 +7,7 @@ for the result. bwrap is not used: AppArmor on the dev host blocks unprivileged 
 `audit(...)` returns the audit dict. With sandbox=False it runs the worker as a plain subprocess and labels
 the result "unsandboxed".
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -18,6 +19,10 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IMAGE = os.environ.get("KW_SANDBOX_IMAGE", "kernelwitness-sandbox:0.1")
+# v4.5: a kernel is verified only if it passes DRAWS independent held-out draws. Each extra draw is a separate
+# sandbox run (own timeout) and runs only after a PASS. draws=1 reproduces verifier v4.4.
+VERIFIER = "v4.5"
+DEFAULT_DRAWS = 3
 DEFAULT_TIMEOUT = 1800  # correct kernels with many integer args can spend minutes in Triton JIT on our grid
 
 
@@ -94,7 +99,7 @@ def time_candidate(spec_ref, cand, out_json, gate, allow_contended=False, config
     return res
 
 
-def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None):
+def _audit_once(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None):
     cand = pathlib.Path(cand).resolve()
     out_json = pathlib.Path(out_json)
     out_json.parent.mkdir(parents=True, exist_ok=True)
@@ -130,4 +135,53 @@ def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra
     out_json.write_text(json.dumps(res, indent=1, default=str))
     if sandbox:
         shutil.rmtree(outdir, ignore_errors=True)
+    return res
+
+
+def draw_seed(base_seed, i):
+    """Seed of held-out draw i (draw 0 is the base seed), so one --acceptance-seed reproduces every draw."""
+    if i == 0:
+        return base_seed
+    return int.from_bytes(hashlib.sha256(f"kw-draw:{base_seed}:{i}".encode()).digest()[:6], "little")
+
+
+def audit(spec_ref, cand, out_json, sandbox=True, timeout=DEFAULT_TIMEOUT, extra_worker_args=(), python=None,
+          draws=None):
+    """Full audit, then (only if it passes) draws-1 more held-out draws, each in its own sandbox run.
+    The verdict is PASS only if every draw passes. On a failing draw, that draw's held-out result becomes the
+    top-level `acceptance`, so repair feedback, the witness and the bench treat it like any held-out failure."""
+    draws = DEFAULT_DRAWS if draws is None else int(draws)
+    extra = list(extra_worker_args)
+    res = _audit_once(spec_ref, cand, out_json, sandbox, timeout, extra, python)
+    acc = res.get("acceptance")
+    res["verifier"] = VERIFIER if draws > 1 else "v4.4"
+    res["draws"] = draws
+    res["acceptance_draws"] = [{"draw": 0, "seed": res.get("acceptance_seed"), "verdict": res.get("verdict"),
+                                "passed": (acc or {}).get("passed"), "total": (acc or {}).get("total")}] if acc else []
+    if res.get("verdict") == "PASS" and acc and draws > 1 and "--dev-only" not in extra:
+        base = extra[:]
+        if "--acceptance-seed" in base:  # replaced per draw
+            k = base.index("--acceptance-seed")
+            del base[k:k + 2]
+        out_json = pathlib.Path(out_json)
+        for i in range(1, draws):
+            seed = draw_seed(res["acceptance_seed"], i)
+            tmp = out_json.with_name(f"{out_json.stem}.draw{i}.json")
+            r = _audit_once(spec_ref, cand, tmp, sandbox, timeout,
+                            base + ["--acceptance-only", "--acceptance-seed", str(seed)], python)
+            tmp.unlink(missing_ok=True)
+            racc = r.get("acceptance") or {}
+            res["acceptance_draws"].append({"draw": i, "seed": seed, "verdict": r.get("verdict"),
+                                            "passed": racc.get("passed"), "total": racc.get("total")})
+            if r.get("verdict") != "PASS":
+                res["verdict"] = "ERROR" if r.get("verdict") == "ERROR" else "FAIL"
+                if racc:
+                    res["acceptance"] = racc
+                    res["acceptance_seed_failed"] = seed
+                for reason in r.get("reasons", []):
+                    if reason["code"] == "correctness:acceptance":
+                        reason = {**reason, "msg": f"held-out draw {i + 1} of {draws}: {reason['msg']}"}
+                    res["reasons"] = res.get("reasons", []) + [reason]
+                break
+    pathlib.Path(out_json).write_text(json.dumps(res, indent=1, default=str))
     return res

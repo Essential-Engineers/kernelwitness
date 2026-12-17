@@ -26,6 +26,16 @@ function summary(d: AttemptDetail): string {
   return first ? first.msg.charAt(0).toUpperCase() + first.msg.slice(1) + "." : "The audit did not finish.";
 }
 
+/** Held-out panel note: how many independent draws ran (v4.5 requires all of them to pass). */
+function heldNote(w: AttemptDetail["witness"]) {
+  const base = "Drawn fresh for this audit. The model never sees them, only which group failed.";
+  const ds = w.acceptance_draws ?? [];
+  if ((w.draws ?? 1) <= 1 || ds.length === 0) return base;
+  const failed = ds.find((x) => x.verdict !== "PASS");
+  const shown = failed ? `Showing draw ${failed.draw + 1}, which failed.` : "All passed; showing the first.";
+  return `${base} ${ds.length} of ${w.draws} independent draws ran (${ds.map((x) => `${x.passed}/${x.total}`).join(", ")}). ${shown}`;
+}
+
 /** The story in one table: the same kernel judged by a naive check, two benchmark-style checks, and the full audit. */
 function Judges({ d }: { d: AttemptDetail }) {
   const b = d.benchmark_style_checks ?? {};
@@ -154,7 +164,7 @@ export function Certificate({ d }: { d: AttemptDetail }) {
         {d.pattern.dev && <EvidenceSet title="Development cases" pattern={d.pattern.dev} counts={w.correctness.dev}
           note="Fixed cases. When the kernel fails one, the model is told which and why." />}
         {d.pattern.acceptance && <EvidenceSet title="Held-out cases" pattern={d.pattern.acceptance} targeted={d.pattern.targeted} counts={w.correctness.acceptance}
-          note="Drawn fresh for this audit. The model never sees them, only which group failed." />}
+          note={heldNote(w)} />}
         {!d.pattern.dev && !d.pattern.acceptance && <Panel title="Test cases"><p className="note">No test cases ran for this attempt.</p></Panel>}
       </div>
 
