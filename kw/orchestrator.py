@@ -2,11 +2,11 @@
 
 usage:
   python -m kw.orchestrator --spec softmax [--trials 1] [--repairs 4] [--mode live|record|replay]
-                            [--run runs/<id>] [--replay-from runs/<old>/agnes]
+                            [--run runs/<id>] [--replay-from runs/<old>/recording]
 
 Every attempt is stored under runs/<id>/<op>/t<trial>/a<k>/:
   prompt.json (messages sent), response.md (raw reply), candidate.py, audit.json
-and runs/<id>/run.json holds the config, versions, per-attempt summary and the Agnes ledger.
+and runs/<id>/run.json holds the config, versions, per-attempt summary and the model-call ledger.
 The run is resumable: attempts that already have audit.json are not redone.
 Performance repair (FR-12) runs later, on the verified candidates, in an idle GPU window.
 """
@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-from kw import agnes as A
+from kw import llm as A
 from kw import prompts as P
 from kw import report as R
 from kw import sandbox as SB
@@ -48,7 +48,7 @@ MINIMAL_FEEDBACK = "Your kernel failed the audit. Fix it and return the complete
 
 def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_first=False, log=print, docker=True,
            hint="", feedback="full", acceptance_seed=None):
-    """feedback="minimal" is the E-ABL-2 ablation: same loop, but no audit evidence goes back to Agnes."""
+    """feedback="minimal" is the E-ABL-2 ablation: same loop, but no audit evidence goes back to the model."""
     """One trial: initial attempt + up to `repairs` repairs. Returns the trial summary."""
     tdir = rundir / spec.name / f"t{trial}"
     msgs = P.initial_prompt(spec, tv[0], tv[1], plan_first=plan_first, hint=hint)
@@ -66,19 +66,19 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
             (adir / "prompt.json").write_text(json.dumps(msgs, indent=1))
             try:
                 r = client.chat(msgs, tag=f"{spec.name}/t{trial}/a{k}", thinking=getattr(client, "thinking", False))
-            except A.AgnesUnavailable as e:
-                log(f"  {spec.name} t{trial} a{k}: AGNES UNAVAILABLE ({e}); run paused, resume later")
-                return {"trial": trial, "status": "agnes_unavailable", "attempts": attempts}
+            except A.LLMUnavailable as e:
+                log(f"  {spec.name} t{trial} a{k}: MODEL API UNAVAILABLE ({e}); run paused, resume later")
+                return {"trial": trial, "status": "model_unavailable", "attempts": attempts}
             reply = r["content"]
             (adir / "response.md").write_text(reply)
             (adir / "call.json").write_text(json.dumps({k2: v for k2, v in r.items() if k2 != "content"}, indent=1))
             code = P.extract_code(reply)
             if code and hashlib.sha256(code.encode()).hexdigest() in seen_code:
                 (adir / "candidate.py").write_text(code)
-                audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:repeated_code",
+                audit = {"verdict": "FAIL", "reasons": [{"code": "model:repeated_code",
                          "msg": "identical to an earlier attempt in this trial"}]}
             elif not code:
-                audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:no_code",
+                audit = {"verdict": "FAIL", "reasons": [{"code": "model:no_code",
                          "msg": f"reply had no code block with kernel_fn (finish_reason={r['finish_reason']})"}]}
             else:
                 (adir / "candidate.py").write_text(code)
@@ -97,17 +97,17 @@ def run_op(client, spec, spec_ref, rundir, trial, repairs, python, tv, plan_firs
         if audit.get("verdict") == "ERROR":  # infrastructure, not the candidate
             return {"trial": trial, "status": "infra_error", "attempts": attempts}
         first_code = (audit.get("reasons") or [{}])[0].get("code")
-        if first_code != "agnes:repeated_code":
+        if first_code != "model:repeated_code":
             failures.append(P.failure_summary(audit))
         prev = attempts[-2] if len(attempts) >= 2 else None
-        stuck = first_code == "agnes:repeated_code" or (
+        stuck = first_code == "model:repeated_code" or (
             prev is not None and (prev["dev"], prev["acceptance"], prev["codes"]) == (s["dev"], s["acceptance"], s["codes"]))
         if stuck and restarts < 2:
             restarts += 1
             log(f"  {spec.name} t{trial} a{k}: stuck (same result as the previous attempt); restarting the conversation")
             msgs = (P.restart_messages(spec, tv[0], tv[1], failures, hint=hint) if feedback == "full"
                     else P.initial_prompt(spec, tv[0], tv[1], hint=hint))
-        elif first_code == "agnes:no_code":
+        elif first_code == "model:no_code":
             fb = "Your reply did not contain a complete ```python code block with kernel_fn. Reply with the full code."
             msgs = msgs + [{"role": "assistant", "content": reply}, {"role": "user", "content": fb}]
         elif feedback == "minimal":
@@ -124,7 +124,7 @@ def main():
     ap.add_argument("--repairs", type=int, default=4)
     ap.add_argument("--mode", choices=["live", "record", "replay"], default="record")
     ap.add_argument("--run", default=None, help="run folder (resume if it exists)")
-    ap.add_argument("--replay-from", default=None, help="agnes recording folder for --mode replay")
+    ap.add_argument("--replay-from", default=None, help="recording folder for --mode replay (runs/<id>/recording)")
     ap.add_argument("--plan-first", action="store_true")
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--no-docker", action="store_true", help="dev only: run candidates unsandboxed")
@@ -133,7 +133,7 @@ def main():
     ap.add_argument("--hint", default="", help="reviewer hint added to the first prompt (revise)")
     ap.add_argument("--first-trial", type=int, default=0, help="trial index to start at (revise adds a new trial)")
     ap.add_argument("--acceptance-seed", type=int, default=None,
-                    help="demo/regression only: fixed held-out seed (default: fresh per audit)")
+                    help="regression only: fixed held-out seed (default: fresh per audit)")
     a = ap.parse_args()
     docker = not a.no_docker
     if docker and not SB.docker_available():
@@ -142,11 +142,11 @@ def main():
     if not docker:
         print("\033[31mWARNING: candidates run UNSANDBOXED (--no-docker). Results are labelled 'unsandboxed'.\033[0m")
 
-    A.load_env(ROOT / ".env", ROOT / "gonogo" / ".env")
+    A.load_env(ROOT / ".env")
     rundir = pathlib.Path(a.run or ROOT / "runs" / time.strftime("run-%Y%m%d-%H%M%S"))
     rundir.mkdir(parents=True, exist_ok=True)
-    rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "agnes"
-    client = A.Agnes(mode=a.mode, record_dir=rec)
+    rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "recording"
+    client = A.LLMClient(mode=a.mode, record_dir=rec)
     client.thinking = a.thinking
     python = sys.executable
     tv = versions(python)
@@ -170,8 +170,8 @@ def main():
             run["ledger"] = client.ledger
             run["first_429"] = client.first_429
             (rundir / "run.json").write_text(json.dumps(run, indent=1))
-            if res["status"] == "agnes_unavailable":
-                print("stopping: Agnes unavailable. Re-run the same command with --run", rundir, "to resume.")
+            if res["status"] == "model_unavailable":
+                print("stopping: model API unavailable. Re-run the same command with --run", rundir, "to resume.")
                 sys.exit(2)
     run["wall_s"] = round(time.time() - t0, 1)
     run["tokens_in"] = sum(e["tokens_in"] for e in client.ledger)

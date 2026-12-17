@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Verifier bypass or sandbox escape
+    url: https://github.com/Essential-Engineers/kernelwitness/security/advisories/new
+    about: Report privately, not as a public issue. See SECURITY.md.

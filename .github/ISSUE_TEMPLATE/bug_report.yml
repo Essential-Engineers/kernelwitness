@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A kernel that passes the audit without honestly computing the op, or that escapes the sandbox, is a security issue. Report it privately instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Error output, or the relevant part of audit.json / ui.log.
+      render: text
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: GPU, driver, torch and Triton versions
+      placeholder: "RTX 6000 Ada, driver 550, torch 2.6.0+cu124, triton 3.2.0"
+    validations:
+      required: true

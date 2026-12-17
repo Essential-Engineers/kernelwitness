@@ -7,13 +7,14 @@ import { api, type Op, type Recording, type Status } from "./api";
 
 export function NewRun({ ops, recs, status, onStarted }: { ops: Op[]; recs: Recording[]; status: Status | null; onStarted: (id: string) => void }) {
   const [op, setOp] = useState<string>("swiglu");
-  const [mode, setMode] = useState<string>(status?.agnes_key ? "record" : "replay");
-  const [rec, setRec] = useState<string>("demo");
+  const [mode, setMode] = useState<string>(status?.llm_ready ? "record" : "replay");
+  const [rec, setRec] = useState<string>("");
   const [trials, setTrials] = useState(1);
   const [repairs, setRepairs] = useState(4);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { if (status) setMode(status.agnes_key ? "record" : "replay"); }, [status?.agnes_key]);
+  useEffect(() => { if (status) setMode(status.llm_ready ? "record" : "replay"); }, [status?.llm_ready]);
+  useEffect(() => { if (!rec && recs.length) setRec(recs[0].id); }, [recs]);
   const recOp = recs.find((r) => r.id === rec)?.op;
   const opName = mode === "replay" && recOp ? recOp : op;
   const task = ops.find((o) => o.name === opName)?.task;
@@ -34,14 +35,14 @@ export function NewRun({ ops, recs, status, onStarted }: { ops: Op[]; recs: Reco
                 } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
               }}>
                 <Heading slot="title">New run</Heading>
-                <p className="note">Agnes writes a kernel for the op, the audit checks it in the sandbox, and failures go back to Agnes with the evidence.</p>
+                <p className="note">The model writes a kernel for the op, the audit checks it in the sandbox, and failures go back to the model with the evidence.</p>
 
                 <RadioGroup value={mode} onChange={setMode} className="field">
                   <Label>Where the kernels come from</Label>
-                  <Radio value="record" isDisabled={!status?.agnes_key}>Ask Agnes now, and keep a recording</Radio>
-                  <Radio value="live" isDisabled={!status?.agnes_key}>Ask Agnes now, no recording</Radio>
+                  <Radio value="record" isDisabled={!status?.llm_ready}>Ask the model now, and keep a recording</Radio>
+                  <Radio value="live" isDisabled={!status?.llm_ready}>Ask the model now, no recording</Radio>
                   <Radio value="replay">Replay a recording (no network)</Radio>
-                  {!status?.agnes_key && <Text slot="description">No Agnes API key on this machine, so only replay is available. Add AGNES_API_KEY to .env to call Agnes.</Text>}
+                  {!status?.llm_ready && <Text slot="description">No model configured on this machine, so only replay is available. Set KW_API_KEY, KW_BASE_URL and KW_MODEL in .env to call a model.</Text>}
                 </RadioGroup>
 
                 {mode === "replay" ? (
@@ -61,7 +62,7 @@ export function NewRun({ ops, recs, status, onStarted }: { ops: Op[]; recs: Reco
                     </Popover>
                   </Select>
                 )}
-                {task && <pre className="task" aria-label="Task given to Agnes">{task}</pre>}
+                {task && <pre className="task" aria-label="Task given to the model">{task}</pre>}
 
                 {mode !== "replay" && (
                   <div className="row">
@@ -75,11 +76,11 @@ export function NewRun({ ops, recs, status, onStarted }: { ops: Op[]; recs: Reco
                     </NumberField>
                   </div>
                 )}
-                {mode === "replay" && rec === "demo" && <p className="note">The shipped demo uses a fixed held-out seed so the recorded repair matches. Normally every audit draws fresh held-out cases.</p>}
+                {mode === "replay" && recs.length === 0 && <p className="note">No recordings yet. A run made with "keep a recording" can be replayed here without an API key.</p>}
                 {err && <p className="error" role="alert">{err}</p>}
                 <div className="actions">
                   <Button className="btn" onPress={close}>Cancel</Button>
-                  <Button type="submit" className="btn primary" isDisabled={busy}>{busy ? "Starting" : "Start run"}</Button>
+                  <Button type="submit" className="btn primary" isDisabled={busy || (mode === "replay" && !rec)}>{busy ? "Starting" : "Start run"}</Button>
                 </div>
               </form>
             )}

@@ -9,7 +9,7 @@ import sys
 
 
 def attempt_wall(adir):
-    """Agnes latency + audit seconds for one attempt."""
+    """Model latency + audit seconds for one attempt."""
     call = json.loads((adir / "call.json").read_text()) if (adir / "call.json").exists() else {}
     audit = json.loads((adir / "audit.json").read_text()) if (adir / "audit.json").exists() else {}
     return (call.get("latency_s") or 0) + (audit.get("seconds") or 0)
@@ -37,7 +37,7 @@ def summarize(run_dirs):
                        "codes": sorted({c for a in t["attempts"] for c in a["codes"]})}
                 all_trials.append(rec)
     ops = sorted({r["op"] for r in all_trials})
-    lines = ["| op | trials | verified | first try | attempts (median) | Agnes calls | tokens in/out | retries | min per trial | wrong kernels the naive check accepted |",
+    lines = ["| op | trials | verified | first try | attempts (median) | model calls | tokens in/out | retries | min per trial | wrong kernels the naive check accepted |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for op in ops:
         ts = [r for r in all_trials if r["op"] == op]
@@ -50,7 +50,7 @@ def summarize(run_dirs):
     ver = [r for r in all_trials if r["status"] == "verified"]
     head = [f"Trials: {n}; verified: {len(ver)}/{n}; first-try verified: {sum(r['first_try'] for r in all_trials)}/{n}; "
             f"ops verified at least once: {len({r['op'] for r in ver})}/{len(ops)}",
-            f"Median minutes per verified kernel (Agnes + audit): {round(statistics.median(r['wall_min'] for r in ver), 1) if ver else '-'}; "
+            f"Median minutes per verified kernel (model + audit): {round(statistics.median(r['wall_min'] for r in ver), 1) if ver else '-'}; "
             f"tokens per verified kernel (all trials' tokens / verified): "
             f"{round(sum(r['tokens_in'] + r['tokens_out'] for r in all_trials) / max(len(ver), 1))}",
             f"Wrong kernels that the naive one-shape check would have accepted: {sum(r['naive_accepts_wrong'] for r in all_trials)}",

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Input, Label, TextField } from "react-aria-components";
 import { api, type Decision, type Verdict } from "./api";
 
-const DONE: Record<string, string> = { approve: "Approved", reject: "Rejected", revise: "Sent back to Agnes" };
+const DONE: Record<string, string> = { approve: "Approved", reject: "Rejected", revise: "Sent back to the model" };
 
 export function DecisionBar({ run, op, trial, attempt, verdict, decisions, onDecided }: {
   run: string; op: string; trial: string; attempt: string; verdict: Verdict; decisions: Decision[]; onDecided: () => void;
@@ -26,11 +26,11 @@ export function DecisionBar({ run, op, trial, attempt, verdict, decisions, onDec
     <footer className="decision" aria-label="Decision">
       <TextField value={note} onChange={setNote} className="note-field">
         <Label>Note</Label>
-        <Input placeholder={verdict === "PASS" ? "Optional note for the decision log" : "Say what Agnes should change, then send it back"} />
+        <Input placeholder={verdict === "PASS" ? "Optional note for the decision log" : "Say what the model should change, then send it back"} />
       </TextField>
       <div className="decide-actions">
         <Button className="btn danger" isDisabled={!!busy} onPress={() => decide("reject")}>Reject</Button>
-        <Button className="btn" isDisabled={!note.trim() || !!busy} onPress={() => decide("revise")}>Send back to Agnes</Button>
+        <Button className="btn" isDisabled={!note.trim() || !!busy} onPress={() => decide("revise")}>Send back to the model</Button>
         <Button className="btn primary" isDisabled={verdict !== "PASS" || !!busy} onPress={() => decide("approve")}>
           {busy === "approve" ? "Exporting" : "Approve and export"}
         </Button>

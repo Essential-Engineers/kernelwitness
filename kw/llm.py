@@ -1,21 +1,22 @@
-"""Agnes API client: pacing, retries, cost ledger, record/replay. Stdlib only.
+"""Client for any OpenAI-compatible chat completions API: pacing, retries, cost ledger, record/replay. Stdlib only.
 
-Config (environment, or a .env file passed to load_env):
-  AGNES_API_KEY        required in live/record mode; never logged or stored
-  AGNES_BASE_URL       default https://apihub.agnes-ai.com/v1
-  AGNES_MODEL          default agnes-3.0-flash
-  AGNES_RPM            client-side pacing, default 6 requests/minute (free-tier limits are "dynamic")
-  AGNES_PRICE_IN_PER_M / AGNES_PRICE_OUT_PER_M   list prices for the cost column (default 0.05 / 0.15)
+Config (environment, or a .env file passed to load_env). The older AGNES_* names are still read as fallbacks.
+  KW_API_KEY           required in live/record mode; never logged or stored
+  KW_BASE_URL          required in live/record mode, e.g. https://api.openai.com/v1 or http://localhost:8000/v1 (vLLM)
+  KW_MODEL             required in live/record mode; in replay mode it defaults to the model in the recording
+  KW_RPM               client-side pacing, default 6 requests/minute
+  KW_PRICE_IN_PER_M / KW_PRICE_OUT_PER_M   USD per 1M tokens for the cost column (default 0: not tracked)
 
-Error policy (from the Agnes error-code docs):
+Error policy:
   429           rate limited: wait 60 s, then back off (x2) up to max_retries
   500/502/503/504, timeouts, resets: back off 1, 2, 4, 8 ... s up to max_retries
   402           quota/balance exhausted: fatal, no retry
-  403           model not permitted for this account: fatal, no retry (free tier = Flash only)
+  403           model not permitted for this key: fatal, no retry
   other 4xx     fatal (bad request)
-After max_retries the call raises AgnesUnavailable; the caller pauses the run without losing state.
+After max_retries the call raises LLMUnavailable; the caller pauses the run without losing state.
 
 Modes: "live" (network), "record" (network + save every exchange), "replay" (no network: serve saved exchanges).
+A recording is keyed by the request body, which includes the model name, so replay needs the recorded model.
 """
 import hashlib
 import json
@@ -30,15 +31,15 @@ UA = "kernelwitness/0.2"
 RETRY_5XX = {500, 502, 503, 504}
 
 
-class AgnesError(RuntimeError):
+class LLMError(RuntimeError):
     pass
 
 
-class AgnesFatal(AgnesError):
+class LLMFatal(LLMError):
     """Not retryable (bad key, quota, model not permitted, bad request)."""
 
 
-class AgnesUnavailable(AgnesError):
+class LLMUnavailable(LLMError):
     """Retries exhausted; the service is down or rate limiting persistently."""
 
 
@@ -55,27 +56,61 @@ def load_env(*paths):
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def env(name):
+    """KW_<name>, falling back to the older AGNES_<name>."""
+    return (os.environ.get("KW_" + name) or os.environ.get("AGNES_" + name) or "").strip()
+
+
+def has_key(*env_files):
+    """True if an API key is in the environment or in one of the given .env files (without loading them)."""
+    if env("API_KEY"):
+        return True
+    names = ("KW_API_KEY=", "AGNES_API_KEY=")
+    for p in env_files:
+        p = pathlib.Path(p)
+        if p.is_file():
+            for line in p.read_text().splitlines():
+                line = line.strip()
+                if line.startswith(names) and line.split("=", 1)[1].strip().strip('"').strip("'"):
+                    return True
+    return False
+
+
+def recorded_model(record_dir):
+    """The model named in a recording folder (replay needs it to rebuild the request keys)."""
+    for f in sorted(pathlib.Path(record_dir).glob("*.json")) if record_dir else []:
+        try:
+            m = json.loads(f.read_text()).get("request", {}).get("model")
+        except (ValueError, OSError):
+            continue
+        if m:
+            return m
+    return ""
+
+
 def request_key(tag, body):
     blob = json.dumps({"tag": tag, "body": body}, sort_keys=True).encode()
     return hashlib.sha256(blob).hexdigest()[:24]
 
 
-class Agnes:
+class LLMClient:
     def __init__(self, mode="live", record_dir=None, rpm=None, max_retries=6, timeout=180, wait_429=60.0,
                  sleep=time.sleep, now=time.monotonic, base_url=None, model=None, transport=None):
         assert mode in ("live", "record", "replay")
         self.mode = mode
         self.record_dir = pathlib.Path(record_dir) if record_dir else None
         if mode != "live" and not self.record_dir:
-            raise AgnesError(f"mode {mode!r} needs record_dir")
-        self.key = os.environ.get("AGNES_API_KEY", "").strip()
+            raise LLMError(f"mode {mode!r} needs record_dir")
+        self.key = env("API_KEY")
         if mode != "replay" and not self.key:
-            raise AgnesFatal("AGNES_API_KEY is not set (put it in .env; never commit it)")
-        self.base = (base_url or os.environ.get("AGNES_BASE_URL") or "https://apihub.agnes-ai.com/v1").rstrip("/")
-        self.model = model or os.environ.get("AGNES_MODEL") or "agnes-3.0-flash"
-        self.rpm = float(rpm if rpm is not None else (os.environ.get("AGNES_RPM") or 6))
-        self.price_in = float(os.environ.get("AGNES_PRICE_IN_PER_M") or 0.05)
-        self.price_out = float(os.environ.get("AGNES_PRICE_OUT_PER_M") or 0.15)
+            raise LLMFatal("KW_API_KEY is not set (put it in .env; never commit it)")
+        self.base = (base_url or env("BASE_URL")).rstrip("/")
+        self.model = model or env("MODEL") or (recorded_model(self.record_dir) if mode == "replay" else "")
+        if mode != "replay" and not (self.base and self.model):
+            raise LLMFatal("set KW_BASE_URL and KW_MODEL (any OpenAI-compatible endpoint), see .env.example")
+        self.rpm = float(rpm if rpm is not None else (env("RPM") or 6))
+        self.price_in = float(env("PRICE_IN_PER_M") or 0)
+        self.price_out = float(env("PRICE_OUT_PER_M") or 0)
         self.max_retries, self.timeout, self.wait_429 = max_retries, timeout, wait_429
         self.sleep, self.now = sleep, now
         self.transport = transport or self._urllib
@@ -123,8 +158,8 @@ class Agnes:
             if status == 200:  # 200 but not JSON
                 status, payload = "bad_json", str(payload)[:300]
             if status in (402, 403) or (isinstance(status, int) and 400 <= status < 500 and status not in (408, 409, 425, 429)):
-                hint = {402: "quota or balance exhausted", 403: "this account may not use this model (the free tier covers Flash models only)"}
-                raise AgnesFatal(f"HTTP {status}: {hint.get(status, 'request rejected')}: {str(payload)[:300]}")
+                hint = {402: "quota or balance exhausted", 403: "this key may not use this model"}
+                raise LLMFatal(f"HTTP {status}: {hint.get(status, 'request rejected')}: {str(payload)[:300]}")
             if status == 429 and self.first_429 is None:
                 self.first_429 = {"body": payload if isinstance(payload, (dict, str)) else str(payload)}
             if attempt == self.max_retries:
@@ -137,7 +172,7 @@ class Agnes:
                 backoff_5xx *= 2
             retries.append({"status": status, "wait_s": wait, "detail": str(payload)[:200]})
             self.sleep(wait)
-        raise AgnesUnavailable(f"Agnes unavailable after {len(retries) + 1} tries; last status {status}: {str(payload)[:200]}")
+        raise LLMUnavailable(f"model API unavailable after {len(retries) + 1} tries; last status {status}: {str(payload)[:200]}")
 
     # ------------------------------------------------------------------ public API
     def models(self):
@@ -148,14 +183,19 @@ class Agnes:
         """tag identifies the call site (e.g. 'softmax/t0/a2') so identical prompts in different trials
         are recorded separately. Returns a dict with content, usage, latency and retry info."""
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
-        if thinking is not None:
-            body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
+        if thinking:  # vLLM/SGLang chat-template switch; plain OpenAI-compatible servers never see it by default
+            body["chat_template_kwargs"] = {"enable_thinking": True}
         key = request_key(tag, body)
         rec_path = self.record_dir / f"{key}.json" if self.record_dir else None
         t0 = time.time()
         if self.mode == "replay":
+            if not rec_path.exists() and not thinking:
+                # recordings made before 0.3 always sent enable_thinking=False
+                old = request_key(tag, {**body, "chat_template_kwargs": {"enable_thinking": False}})
+                if (self.record_dir / f"{old}.json").exists():
+                    key, rec_path = old, self.record_dir / f"{old}.json"
             if not rec_path.exists():
-                raise AgnesFatal(f"replay: no recorded response for {tag} ({key})")
+                raise LLMFatal(f"replay: no recorded response for {tag} ({key})")
             saved = json.loads(rec_path.read_text())
             payload, retries, latency = saved["response"], saved.get("retries", []), saved.get("latency_s", 0.0)
         else:

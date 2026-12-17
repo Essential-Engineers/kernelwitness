@@ -19,6 +19,6 @@ __pycache__/
 .idea/
 # exported ops (generated)
 kw_ops/
-# team briefing PDF (local only, never committed)
+# local-only notes
 internal/
 KernelWitness-brief*.pdf

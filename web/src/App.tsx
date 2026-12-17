@@ -21,7 +21,7 @@ function StatusLine({ s }: { s: Status | null }) {
     <ul className="status" aria-label="Bench status">
       <li className={s.gpu ? "ok" : "bad"}>{s.gpu ?? "No GPU found"}</li>
       <li className={s.sandbox ? "ok" : "bad"}>{s.sandbox ? "Sandbox ready" : `Sandbox image ${s.sandbox_image} missing`}</li>
-      <li className={s.agnes_key ? "ok" : "warn"}>{s.agnes_key ? s.model : "No Agnes key: replay only"}</li>
+      <li className={s.llm_ready ? "ok" : "warn"}>{s.llm_ready ? s.model : "No model configured: replay only"}</li>
     </ul>
   );
 }
@@ -93,13 +93,13 @@ function RunView({ id }: { id: string }) {
       <header className="run-head">
         <div className="run-title">
           <h1>{curOp ?? "Waiting for the first attempt"}</h1>
-          <p className="dim">{d.id}{d.mode ? `, ${d.mode === "replay" ? "replayed recording" : "live Agnes"}` : ""}</p>
+          <p className="dim">{d.id}{d.mode ? `, ${d.mode === "replay" ? "replayed recording" : `live, ${d.model ?? "model"}`}` : ""}</p>
           {d.running && <span className="live">Running</span>}
         </div>
         <dl className="spend">
-          <div><dt>Agnes calls</dt><dd>{d.agnes.calls}</dd></div>
-          <div><dt>Tokens</dt><dd>{(d.agnes.tokens_in + d.agnes.tokens_out).toLocaleString("en-US")}</dd></div>
-          <div><dt>Retries</dt><dd>{d.agnes.retries}</dd></div>
+          <div><dt>Model calls</dt><dd>{d.model_calls.calls}</dd></div>
+          <div><dt>Tokens</dt><dd>{(d.model_calls.tokens_in + d.model_calls.tokens_out).toLocaleString("en-US")}</dd></div>
+          <div><dt>Retries</dt><dd>{d.model_calls.retries}</dd></div>
         </dl>
       </header>
       {ops.length > 1 && (
@@ -109,7 +109,7 @@ function RunView({ id }: { id: string }) {
         </ListBox>
       )}
       {curOp && <AttemptSequence trials={trials} statuses={d.trials[curOp] ?? {}} selected={sel} onSelect={setPick} />}
-      {d.running && flat.length === 0 && <p className="note pad">Agnes is writing the first kernel. Each attempt appears here once its audit finishes.</p>}
+      {d.running && flat.length === 0 && <p className="note pad">The model is writing the first kernel. Each attempt appears here once its audit finishes.</p>}
       {det.error && <p className="error" role="alert">Could not load this attempt: {det.error}</p>}
       {det.data && det.data.op === curOp && sel === `${det.data.trial}/${det.data.attempt}` && (
         <>
@@ -131,7 +131,7 @@ function RunView({ id }: { id: string }) {
 }
 
 export default function App() {
-  const [all, setAll] = useState(() => !!readHash().run && !/^(ui|demo)-/.test(readHash().run));
+  const [all, setAll] = useState(() => !!readHash().run && !/^ui-/.test(readHash().run));
   const status = usePoll<Status>("/api/status", 60000);
   const ops = usePoll<Op[]>("/api/ops");
   const recs = usePoll<Recording[]>("/api/recordings", 60000);
@@ -161,13 +161,13 @@ export default function App() {
               </ListBoxItem>
             ))}
           </ListBox>
-        ) : <p className="note">No runs yet. Start one with New run: replay the shipped demo, or ask Agnes for any op.</p>}
+        ) : <p className="note">No runs yet. Start one with New run: ask the configured model for any op, or replay an earlier recording.</p>}
       </nav>
       <main className="main">
         {current ? <RunView id={current} /> : (
           <div className="empty">
             <h1>Nothing audited yet</h1>
-            <p>Start a run to watch Agnes write a kernel and the audit decide whether to trust it. Without an Agnes key, replay the shipped SwiGLU demo.</p>
+            <p>Start a run to watch the model write a kernel and the audit decide whether to trust it. Without a configured model, replay a recording from an earlier run.</p>
           </div>
         )}
       </main>

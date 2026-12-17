@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 export type Verdict = "PASS" | "FAIL" | "REJECTED" | null;
 
-export interface Status { agnes_key: boolean; sandbox: boolean; sandbox_image: string; gpu: string | null; model: string }
+export interface Status { llm_ready: boolean; sandbox: boolean; sandbox_image: string; gpu: string | null; model: string }
 export interface Op { name: string; title: string; task: string }
 export interface Recording { id: string; label: string; op: string | null }
 export interface RunRow { id: string; modified: number; ops: string[]; mode: string | null; verified: number; trials: number; running: boolean }
@@ -14,7 +14,7 @@ export interface Decision { time: string; attempt: string; decision: "approve" |
 export interface RunDetail {
   id: string; running: boolean; writable: boolean; mode: string | null; model: string | null; sandbox: string | null;
   acceptance_seed: number | string | null; hints: string[];
-  agnes: { calls: number; tokens_in: number; tokens_out: number; retries: number; cost_usd_list_price: number };
+  model_calls: { calls: number; tokens_in: number; tokens_out: number; retries: number; cost_usd_list_price: number };
   attempts: Record<string, Record<string, AttemptRow[]>>;
   trials: Record<string, Record<string, { status: string; hint?: string }>>;
   decisions: Decision[]; log: string; exports: string[];
@@ -27,7 +27,7 @@ export interface TimingConfig {
 }
 export interface Witness {
   op: string; verdict: Verdict; candidate_sha256: string | null; label: string;
-  agnes: { model: string; attempt: string; trial: string; calls_in_trial: number; tokens_in: number; tokens_out: number; cost_usd_list_price: number; retries: number };
+  generator: { model: string; attempt: string; trial: string; calls_in_trial: number; tokens_in: number; tokens_out: number; cost_usd_list_price: number; retries: number };
   correctness: { dev: { total: number; passed: number } | null; acceptance: { total: number; passed: number } | null };
   acceptance_seed: number | null; naive_check_pass: boolean | null;
   integrity: { check: string; ok: boolean; code: string }[];

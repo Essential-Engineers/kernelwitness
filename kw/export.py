@@ -4,7 +4,7 @@ usage: python -m kw.export runs/<id>/<op>/t<k>/a<k> [--out kw_ops]
 writes kw_ops/<op>.py (the kernel + a torch.library.custom_op registration + a fake impl for torch.compile)
 and kw_ops/<op>.witness.json.
 
-custom_op (not triton_op) is used on purpose: Agnes's kernels launch Triton directly, and custom_op needs no
+custom_op (not triton_op) is used on purpose: the generated kernels launch Triton directly, and custom_op needs no
 source rewriting. torch.compile treats the op as opaque, so fullgraph compilation works.
 """
 import argparse

@@ -6,7 +6,7 @@ usage:
 
 Per op, starting from a verified kernel (the incumbent):
   r0: the incumbent is timed in the sandbox (vs eager, torch.compile, max-autotune, Liger where it has the op).
-  r1..: Agnes gets its own code plus the timing table (per config: ms, speed vs torch.compile, GB/s, % of the
+  r1..: the model gets its own code plus the timing table (per config: ms, speed vs torch.compile, GB/s, % of the
         960 GB/s peak), and is asked for an incremental edit. The new version goes through the FULL audit
         (dev + fresh held-out acceptance + integrity). If it fails, it gets one correctness repair with the usual
         dev-only feedback. If it passes, it is timed interleaved with the incumbent in the same process.
@@ -27,7 +27,7 @@ import statistics
 import sys
 import time
 
-from kw import agnes as A
+from kw import llm as A
 from kw import measure as M
 from kw import prompts as P
 from kw import report as R
@@ -207,11 +207,11 @@ def perf_op(client, src, rundir, rounds, config_set, wait_min, tv, log, allow_co
                 reply = ask(client, msgs, rdir, f"perf/{spec.name}/r{k}")
                 code = P.extract_code(reply)
                 if not code:
-                    audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:no_code", "msg": "no code block"}]}
+                    audit = {"verdict": "FAIL", "reasons": [{"code": "model:no_code", "msg": "no code block"}]}
                     (rdir / "audit.json").write_text(json.dumps(audit))
                 elif hashlib.sha256(code.encode()).hexdigest() in seen:
                     (rdir / "candidate.py").write_text(code)
-                    audit = {"verdict": "FAIL", "reasons": [{"code": "agnes:repeated_code", "msg": "unchanged code"}]}
+                    audit = {"verdict": "FAIL", "reasons": [{"code": "model:repeated_code", "msg": "unchanged code"}]}
                     (rdir / "audit.json").write_text(json.dumps(audit))
                 else:
                     audit = audit_attempt(spec_ref, rdir, code)
@@ -230,9 +230,9 @@ def perf_op(client, src, rundir, rounds, config_set, wait_min, tv, log, allow_co
                                 shutil.copy(fix_dir / "candidate.py", rdir / "candidate.py")
                                 shutil.copy(fix_dir / "audit.json", rdir / "audit.json")
                                 audit = audit2
-        except A.AgnesUnavailable as e:
-            log(f"  {spec.name} r{k}: AGNES UNAVAILABLE ({e}); stopping this op, resume later")
-            return {"op": spec.name, "status": "agnes_unavailable", "rounds": rounds_log}
+        except A.LLMUnavailable as e:
+            log(f"  {spec.name} r{k}: MODEL API UNAVAILABLE ({e}); stopping this op, resume later")
+            return {"op": spec.name, "status": "model_unavailable", "rounds": rounds_log}
         if (rdir / "candidate.py").exists():
             seen.add(hashlib.sha256((rdir / "candidate.py").read_bytes()).hexdigest())
         entry = {"round": k, "verdict": audit.get("verdict"),
@@ -282,11 +282,11 @@ def main():
     a = ap.parse_args()
     if not SB.docker_available():
         sys.exit(f"sandbox image {SB.IMAGE} not found")
-    A.load_env(ROOT / ".env", ROOT / "gonogo" / ".env")
+    A.load_env(ROOT / ".env")
     rundir = pathlib.Path(a.run)
     rundir.mkdir(parents=True, exist_ok=True)
-    rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "agnes"
-    client = A.Agnes(mode=a.mode, record_dir=rec)
+    rec = pathlib.Path(a.replay_from) if a.mode == "replay" else rundir / "recording"
+    client = A.LLMClient(mode=a.mode, record_dir=rec)
     tv = versions(sys.executable)
     pj = rundir / "perf.json"
     run = json.loads(pj.read_text()) if pj.exists() else {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "ops": {}, "ledger": []}

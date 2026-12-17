@@ -1,10 +1,10 @@
-"""Loop behaviour with a scripted Agnes and a stubbed audit (no GPU, no network):
+"""Loop behaviour with a scripted model and a stubbed audit (no GPU, no network):
 repeated code and identical results trigger a fresh-conversation restart; PASS stops the trial; leakage-safe."""
 import json
 
 import pytest
 
-from kw import agnes as A
+from kw import llm as A
 from kw import orchestrator as O
 from kw import spec as S
 
@@ -28,7 +28,9 @@ def fake_audit_factory(verdicts):
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
-    monkeypatch.setenv("AGNES_API_KEY", "k")
+    monkeypatch.setenv("KW_API_KEY", "k")
+    monkeypatch.setenv("KW_BASE_URL", "http://llm.invalid/v1")
+    monkeypatch.setenv("KW_MODEL", "test-model")
     monkeypatch.setattr(O.R, "write", lambda d: None)
     return tmp_path
 
@@ -39,7 +41,7 @@ def run(setup, monkeypatch, codes, verdicts, repairs=4):
     def transport(method, url, body, timeout):
         sent.append(body["messages"])
         return reply(codes.pop(0))
-    client = A.Agnes(rpm=0, transport=transport, sleep=lambda s: None)
+    client = A.LLMClient(rpm=0, transport=transport, sleep=lambda s: None)
     monkeypatch.setattr(O.SB, "audit", fake_audit_factory(verdicts))
     res = O.run_op(client, S.load_spec("softmax"), "softmax", setup, 0, repairs, "python", ("2.6", "3.2"),
                    log=lambda *a: None)
@@ -63,7 +65,7 @@ def test_identical_results_trigger_restart(setup, monkeypatch):
 def test_repeated_code_not_audited_and_restarts(setup, monkeypatch):
     same = "def kernel_fn(x): return 0\n"
     res, sent = run(setup, monkeypatch, [same, same, "def kernel_fn(x): return 9\n"], ["FAIL", "PASS"], repairs=2)
-    assert res["attempts"][1]["codes"] == ["agnes:repeated_code"]
+    assert res["attempts"][1]["codes"] == ["model:repeated_code"]
     assert len(sent[2]) == 2  # restarted
     assert res["status"] == "verified"
 
@@ -80,7 +82,7 @@ def test_minimal_feedback_sends_no_evidence(setup, monkeypatch):
     def transport(method, url, body, timeout):
         sent.append(body["messages"])
         return reply(f"def kernel_fn(x): return {len(sent)}\n")
-    client = A.Agnes(rpm=0, transport=transport, sleep=lambda s: None)
+    client = A.LLMClient(rpm=0, transport=transport, sleep=lambda s: None)
     monkeypatch.setattr(O.SB, "audit", fake_audit_factory(["FAIL", "PASS"]))
     O.run_op(client, S.load_spec("softmax"), "softmax", setup, 0, 2, "python", ("2.6", "3.2"), log=lambda *a: None,
              feedback="minimal")

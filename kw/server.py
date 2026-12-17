@@ -21,17 +21,16 @@ import subprocess
 import sys
 import time
 
+from kw import llm as L
 from kw import report as R
 from kw import sandbox as SB
-from kw.demo import DEMO_SEED
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RUNS = ROOT / "runs"
 SPECS = ROOT / "kw" / "specs"
-DEMO_RECORDING = ROOT / "demo" / "recording"
 DIST = pathlib.Path(__file__).resolve().parent / "ui_dist"
 PY = str(ROOT / ".venv" / "bin" / "python") if (ROOT / ".venv" / "bin" / "python").exists() else sys.executable
-UI_PREFIXES = ("ui-", "demo-")
+UI_PREFIXES = ("ui-",)
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 TRIAL, ATTEMPT = re.compile(r"^t\d{1,3}$"), re.compile(r"^a\d{1,3}$")
 PROCS = {}  # run id -> Popen of the orchestrator started from this server
@@ -93,25 +92,30 @@ def list_ops():
 
 
 def recordings():
-    """Agnes recordings that replay can use: the shipped demo first, then recordings made by earlier runs."""
-    recs = []
-    if DEMO_RECORDING.exists():
-        recs.append({"id": "demo", "label": "Shipped demo: SwiGLU, 2 attempts", "op": "swiglu"})
-    for d in sorted(RUNS.glob("*/agnes"), key=lambda p: p.stat().st_mtime, reverse=True)[:40]:
-        recs.append({"id": d.parent.name, "label": f"Recorded in run {d.parent.name}", "op": None})
-    return recs
+    """Model recordings that replay can use: the ones made by earlier runs, newest first."""
+    runs = {d for d in RUNS.glob("*") if recording_dir(d)}
+    return [{"id": d.name, "label": f"Recorded in run {d.name}", "op": None}
+            for d in sorted(runs, key=lambda p: p.stat().st_mtime, reverse=True)[:40]]
+
+
+def recording_dir(d):
+    """runs/<id>/recording (runs made before the rename used runs/<id>/agnes)."""
+    for name in ("recording", "agnes"):
+        if (d / name).is_dir():
+            return d / name
+    return None
 
 
 def status():
-    agnes_key = bool(os.environ.get("AGNES_API_KEY")) or any(
-        "AGNES_API_KEY" in (p.read_text() if p.exists() else "") for p in (ROOT / ".env", ROOT / "gonogo" / ".env"))
+    L.load_env(ROOT / ".env")
+    ready = bool(L.env("API_KEY") and L.env("BASE_URL") and L.env("MODEL"))
     try:
         gpu = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
                              text=True, timeout=10).stdout.strip().splitlines()[0]
     except (OSError, IndexError, subprocess.SubprocessError):
         gpu = None
-    return {"agnes_key": agnes_key, "sandbox": SB.docker_available(), "sandbox_image": SB.IMAGE, "gpu": gpu,
-            "model": os.environ.get("AGNES_MODEL") or "agnes-3.0-flash"}
+    return {"llm_ready": ready, "sandbox": SB.docker_available(), "sandbox_image": SB.IMAGE, "gpu": gpu,
+            "model": L.env("MODEL")}
 
 
 # ------------------------------------------------------------------ runs
@@ -171,7 +175,7 @@ def run_detail(rid):
     return {"id": rid, "running": is_running(rid), "writable": rid.startswith(UI_PREFIXES), "mode": meta.get("mode"), "model": meta.get("model"),
             "sandbox": meta.get("sandbox"), "acceptance_seed": meta.get("acceptance_seed"),
             "hints": meta.get("hints", []),
-            "agnes": {"calls": len(led), "tokens_in": sum(e.get("tokens_in", 0) for e in led),
+            "model_calls": {"calls": len(led), "tokens_in": sum(e.get("tokens_in", 0) for e in led),
                       "tokens_out": sum(e.get("tokens_out", 0) for e in led),
                       "retries": sum(len(e.get("retries", [])) for e in led),
                       "cost_usd_list_price": round(sum(e.get("cost_usd_list_price", 0) for e in led), 6)},
@@ -206,16 +210,12 @@ def start_run(spec, trials=1, repairs=4, mode="record", recording=None, rid=None
     cmd = [PY, "-m", "kw.orchestrator", "--spec", spec, "--trials", str(trials), "--repairs", str(repairs),
            "--mode", mode, "--first-trial", str(int(first_trial))]
     if mode == "replay":
-        if recording == "demo":
-            # the recorded repair only matches if the held-out set (and so the feedback) is the one recorded
-            cmd += ["--replay-from", str(DEMO_RECORDING), "--acceptance-seed", str(DEMO_SEED)]
-        else:
-            src = run_dir(recording) / "agnes"
-            if not src.is_dir():
-                raise BenchError("that run has no Agnes recording")
-            cmd += ["--replay-from", str(src)]
-    elif not status()["agnes_key"]:
-        raise BenchError("No Agnes API key: put AGNES_API_KEY in .env, or replay a recording")
+        src = recording_dir(run_dir(recording)) if recording else None
+        if not src:
+            raise BenchError("that run has no model recording")
+        cmd += ["--replay-from", str(src)]
+    elif not status()["llm_ready"]:
+        raise BenchError("No model configured: set KW_API_KEY, KW_BASE_URL and KW_MODEL in .env, or replay a recording")
     if hint:
         cmd += ["--hint", hint]
     if rid:
@@ -242,7 +242,7 @@ def _log_decision(d, attempt, decision, note, extra=None):
 
 
 def writable(rid):
-    """Only runs started from the bench (or the demo) take decisions; evaluation runs are evidence, never edited."""
+    """Only runs started from the bench take decisions; evaluation runs are evidence, never edited."""
     if not rid.startswith(UI_PREFIXES):
         raise BenchError("evaluation runs are read-only: start a new run to approve, reject or revise", 403)
 
@@ -269,7 +269,7 @@ def decide(rid, op, trial, attempt, decision, note=""):
         return {"decision": _log_decision(d, label, "reject", note)}
     if decision == "revise":
         if not note:
-            raise BenchError("say what Agnes should change: the note goes into its prompt")
+            raise BenchError("say what the model should change: the note goes into its prompt")
         meta = _json(d / "run.json", {})
         nxt = len(meta.get("ops", {}).get(op, []))
         started = start_run(op, 1, 4, "record", rid=rid, hint=note, first_trial=nxt)

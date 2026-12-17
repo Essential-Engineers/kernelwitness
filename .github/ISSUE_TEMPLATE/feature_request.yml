@@ -1,0 +1,20 @@
+name: Feature or new op
+description: Propose a feature, a new op, or a roadmap item you want to work on
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: For a new op, link the model code it comes from and give the reference computation.
+  - type: input
+    id: roadmap
+    attributes:
+      label: Roadmap item, if any
+      placeholder: "ROADMAP.md item 1"

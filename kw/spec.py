@@ -328,7 +328,7 @@ def load_spec(name_or_path):
 
 
 def validate_spec(spec):
-    """FR-2: reject a bad spec before any Agnes call. Raises SpecError with a specific message."""
+    """FR-2: reject a bad spec before any model call. Raises SpecError with a specific message."""
     if not spec.name or not spec.name.isidentifier():
         raise SpecError("spec.name must be a non-empty identifier")
     if not spec.task.strip():

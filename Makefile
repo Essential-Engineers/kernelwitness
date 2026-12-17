@@ -1,7 +1,7 @@
 PY := .venv/bin/python
 export PYTHONNOUSERSITE := 1
 
-.PHONY: setup test-fast test-gpu corpus demo ui ui-build
+.PHONY: setup test-fast test-gpu corpus ui ui-build
 
 setup:            ## pinned venv (torch 2.6.0+cu124, triton 3.2.0)
 	uv venv --python 3.12 .venv
@@ -15,9 +15,6 @@ test-gpu:         ## correctness-only GPU tests (fine under load if memory is fr
 
 corpus:           ## verifier regression: every planted bug/cheat must be caught, every good kernel accepted
 	$(PY) -m kw.eval.corpus --jobs 2
-
-demo:             ## reproducible test case: replay a recorded Agnes session (SwiGLU) through the live sandboxed audit
-	$(PY) -m kw.demo
 
 ui:               ## review bench at http://127.0.0.1:8765 (localhost only; the built frontend ships in kw/ui_dist)
 	$(PY) -m kw.server

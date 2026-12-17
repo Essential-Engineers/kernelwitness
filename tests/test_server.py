@@ -55,7 +55,7 @@ def test_revise_needs_a_note_and_unknown_decisions_fail(runs):
         SV.decide("ui-x", "swiglu", "t0", "a0", "ship-it")
 
 
-def test_demo_replay_passes_the_fixed_seed(runs, monkeypatch):
+def test_replay_uses_the_run_recording(runs, monkeypatch):
     seen = {}
 
     class FakePopen:
@@ -65,18 +65,32 @@ def test_demo_replay_passes_the_fixed_seed(runs, monkeypatch):
         def poll(self):
             return 0
     monkeypatch.setattr(SV.subprocess, "Popen", FakePopen)
-    SV.start_run("swiglu", mode="replay", recording="demo")
+    (runs / "ui-x" / "agnes").mkdir()  # runs made before the rename keep their old folder name
+    (runs / "ui-y" / "recording").mkdir(parents=True)
+    assert {r["id"] for r in SV.recordings()} == {"ui-x", "ui-y"}
+    SV.start_run("swiglu", mode="replay", recording="ui-x")
     cmd = seen["cmd"]
-    assert cmd[cmd.index("--acceptance-seed") + 1] == str(SV.DEMO_SEED)
-    assert cmd[cmd.index("--replay-from") + 1] == str(SV.DEMO_RECORDING)
-    assert "--no-docker" not in cmd
+    assert cmd[cmd.index("--replay-from") + 1] == str(runs / "ui-x" / "agnes")
+    assert "--acceptance-seed" not in cmd and "--no-docker" not in cmd
 
 
 def test_start_run_validates_input(runs):
+    (runs / "ui-x" / "recording").mkdir()
     with pytest.raises(SV.BenchError):
-        SV.start_run("not_an_op", mode="replay", recording="demo")
+        SV.start_run("not_an_op", mode="replay", recording="ui-x")
     with pytest.raises(SV.BenchError):
-        SV.start_run("swiglu", trials=50, mode="replay", recording="demo")
+        SV.start_run("swiglu", trials=50, mode="replay", recording="ui-x")
+    with pytest.raises(SV.BenchError):  # a run without a recording
+        SV.start_run("swiglu", mode="replay", recording="secret.txt")
+
+
+def test_live_run_needs_a_configured_model(runs, monkeypatch):
+    monkeypatch.setattr(SV, "ROOT", runs)  # no .env here
+    for k in ("KW_API_KEY", "KW_BASE_URL", "KW_MODEL", "AGNES_API_KEY", "AGNES_BASE_URL", "AGNES_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(SV.BenchError) as e:
+        SV.start_run("swiglu", mode="record")
+    assert "KW_API_KEY" in str(e.value)
 
 
 def test_op_list_reads_specs_without_torch():

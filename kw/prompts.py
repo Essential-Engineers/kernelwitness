@@ -1,7 +1,7 @@
-"""Prompts sent to Agnes, code extraction from replies, and audit feedback.
+"""Prompts sent to the model, code extraction from replies, and audit feedback.
 
 Leakage rule (FR-11): feedback may quote development cases (shape, dtype, distribution, layout, seed) but
-never acceptance cases. If only acceptance fails, Agnes is told which kind of input breaks the kernel
+never acceptance cases. If only acceptance fails, the model is told which kind of input breaks the kernel
 (shapes, value ranges, layout, dtype), never the values, shapes or seeds.
 """
 import re

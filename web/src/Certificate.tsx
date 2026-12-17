@@ -64,7 +64,7 @@ function Problems({ d }: { d: AttemptDetail }) {
       </ul>
       {d.examples.length > 0 && (
         <table className="grid-table examples">
-          <caption>First failing development cases. Held-out failures stay hidden from Agnes.</caption>
+          <caption>First failing development cases. Held-out failures stay hidden from the model.</caption>
           <tbody>
             {d.examples.map((e, i) => (
               <tr key={i}><th scope="row">{Object.entries(e.dims).map(([k, v]) => `${k}=${v}`).join(", ")}, {e.dtype}, {e.layout}</th><td>{e.why}</td></tr>
@@ -139,7 +139,7 @@ export function Certificate({ d }: { d: AttemptDetail }) {
         </div>
         <dl className="ident">
           <div><dt>Kernel</dt><dd>{d.op}, trial {Number(d.trial.slice(1)) + 1}, attempt {Number(d.attempt.slice(1)) + 1}</dd></div>
-          <div><dt>Written by</dt><dd>{w.agnes.model}</dd></div>
+          <div><dt>Written by</dt><dd>{w.generator.model}</dd></div>
           <div><dt>Audit took</dt><dd>{d.audit_seconds != null ? `${d.audit_seconds.toFixed(1)} s` : "-"}</dd></div>
           <div><dt>Sandbox</dt><dd>{w.environment.sandbox?.startsWith("docker") ? "Docker, no network" : w.environment.sandbox ?? "-"}</dd></div>
         </dl>
@@ -152,9 +152,9 @@ export function Certificate({ d }: { d: AttemptDetail }) {
 
       <div className="cols even">
         {d.pattern.dev && <EvidenceSet title="Development cases" pattern={d.pattern.dev} counts={w.correctness.dev}
-          note="Fixed cases. When the kernel fails one, Agnes is told which and why." />}
+          note="Fixed cases. When the kernel fails one, the model is told which and why." />}
         {d.pattern.acceptance && <EvidenceSet title="Held-out cases" pattern={d.pattern.acceptance} targeted={d.pattern.targeted} counts={w.correctness.acceptance}
-          note="Drawn fresh for this audit. Agnes never sees them, only which group failed." />}
+          note="Drawn fresh for this audit. The model never sees them, only which group failed." />}
         {!d.pattern.dev && !d.pattern.acceptance && <Panel title="Test cases"><p className="note">No test cases ran for this attempt.</p></Panel>}
       </div>
 

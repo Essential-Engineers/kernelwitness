@@ -1,16 +1,33 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "kernelwitness"
 version = "0.2.0"
-description = "Audit LLM-written Triton kernels before you trust them; review bench for Agnes-generated kernels"
+description = "Audit LLM-written Triton kernels before you trust them: sandboxed correctness, integrity and timing checks, with a review bench"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["triton", "gpu", "kernels", "llm", "verification", "pytorch"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Testing",
+]
 requires-python = ">=3.10"
 # torch and triton come from the CUDA wheel index pinned in requirements.txt (`make setup`);
 # pip cannot express that index here, so they are not listed.
 dependencies = ["numpy>=1.26,<3", "pyyaml>=6", "starlette==1.10.0", "uvicorn==0.55.0"]
+
+[project.urls]
+Homepage = "https://github.com/Essential-Engineers/kernelwitness"
+Issues = "https://github.com/Essential-Engineers/kernelwitness/issues"
+Changelog = "https://github.com/Essential-Engineers/kernelwitness/blob/main/CHANGELOG.md"
 
 [project.scripts]
 kernelwitness-bench = "kw.server:main"
